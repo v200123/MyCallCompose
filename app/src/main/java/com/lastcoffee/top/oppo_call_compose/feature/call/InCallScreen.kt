@@ -170,9 +170,13 @@ internal fun InCallScreen(
         } else available.firstOrNull { it.mode == mode }
         configured ?: bound ?: fromPool ?: available.firstOrNull(::isAvailableDefaultTone)
     }
-    val ringingPlan = promptType?.let { promptRinging(it, waitingMedia?.mode ?: CallAudioMode.DEFAULT_TONE) }
-    val executor = remember(number, configuration, initialStatusId, promptRuleId, ringingPlan) {
-        CallRuleExecutor(configuration, initialStatusId, SystemClock.elapsedRealtime(), promptRuleId, promptRinging = ringingPlan)
+    val waitingMediaMode = waitingMedia?.mode
+    val ringingPlan = promptType?.let { promptRinging(it, waitingMediaMode ?: CallAudioMode.DEFAULT_TONE) }
+    val executor = remember(number, configuration, initialStatusId, promptRuleId, ringingPlan, waitingMediaMode) {
+        CallRuleExecutor(
+            configuration, initialStatusId, SystemClock.elapsedRealtime(), promptRuleId,
+            promptRinging = ringingPlan, waitingMediaMode = waitingMediaMode,
+        )
     }
     var executionStep by remember(executor) { mutableStateOf(executor.step) }
     val stepRevision = executionStep.revision
@@ -855,24 +859,28 @@ private fun RingbackVideo(uri: Uri, playCount: Int, onError: () -> Unit, onStart
                 setAudioAttributes(callAudioAttributes)
                 setOnPreparedListener { player ->
                     player.isLooping = playCount == 0
-                    start()
-                    onStarted()
+                    runCatching { start() }.onSuccess { onStarted() }.onFailure { onError() }
                 }
                 if (playCount > 0) setOnCompletionListener {
                     completedPlays++
                     if (completedPlays < playCount) {
-                        seekTo(0)
-                        start()
+                        // Starting a completed MediaPlayer replays the clip from the beginning.
+                        runCatching { start() }.onFailure { onError() }
                     } else onFinished()
                 }
                 setOnErrorListener { _, _, _ ->
                     onError()
                     true
                 }
-                setVideoURI(uri)
+                runCatching { setVideoURI(uri) }.onFailure { onError() }
             }
         },
-        onRelease = { it.stopPlayback() },
+        onRelease = {
+            it.setOnPreparedListener(null)
+            it.setOnCompletionListener(null)
+            it.setOnErrorListener(null)
+            it.stopPlayback()
+        },
     )
 }
 

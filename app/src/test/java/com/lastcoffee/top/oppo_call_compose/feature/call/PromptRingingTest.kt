@@ -8,9 +8,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PromptRingingTest {
-    private fun runner(type: CallPromptType, mode: CallAudioMode) = CallRuleExecutor(
-        CallFlowConfiguration().withProgrammedCallFlow(), "dialing", 0,
-        promptStatusId = type.legacyStatusId, promptRinging = promptRinging(type, mode),
+    private fun runner(
+        type: CallPromptType?,
+        mode: CallAudioMode,
+        playCount: Int = 0,
+        useDefaultWait: Boolean = true,
+    ) = CallRuleExecutor(
+        CallFlowConfiguration().let { defaults ->
+            defaults.copy(statuses = defaults.statuses.map { rule ->
+                if (rule.id == "waiting") rule.copy(audioPlayCount = playCount, useDefaultPromptWait = useDefaultWait)
+                else rule
+            }).withProgrammedCallFlow()
+        }, "dialing", 0,
+        promptStatusId = type?.legacyStatusId,
+        promptRinging = type?.let { promptRinging(it, mode) },
+        waitingMediaMode = mode,
     )
 
     @Test fun unansweredToneRingsFifteenTimesBeforeThePrompt() {
@@ -52,6 +64,35 @@ class PromptRingingTest {
             assertTrue(call.advanceIfDue(1, 6_000))
             assertEquals("busy", call.step.rule.id)
         }
+    }
+
+    @Test fun finiteRingbackCountReplacesTheDefaultDeadlineAndPromptPresets() {
+        for (type in listOf(null, CallPromptType.NO_ANSWER, CallPromptType.BUSY)) {
+            val call = runner(type, CallAudioMode.RINGBACK, playCount = 3)
+            assertTrue(call.advanceIfDue(0, 2_000))
+            assertEquals("waiting", call.step.rule.id)
+            assertEquals(3, call.step.rule.audioPlayCount)
+            assertNull(call.remainingMillis(30_000))
+            assertTrue(call.audioFinished(1, 30_000))
+            assertEquals(type?.legacyStatusId ?: "active", call.step.rule.id)
+        }
+    }
+
+    @Test fun explicitlyEditedDeadlineStillAppliesToFiniteRingbackPlayback() {
+        val call = runner(CallPromptType.NO_ANSWER, CallAudioMode.RINGBACK, playCount = 3, useDefaultWait = false)
+        assertTrue(call.advanceIfDue(0, 2_000))
+        assertEquals(3, call.step.rule.audioPlayCount)
+        assertFalse(call.audioFinished(1, 9_999))
+        assertTrue(call.advanceIfDue(1, 10_000))
+        assertEquals("no_answer", call.step.rule.id)
+    }
+
+    @Test fun defaultRingbackStillUsesTheNormalCallDeadline() {
+        val call = runner(null, CallAudioMode.RINGBACK)
+        assertTrue(call.advanceIfDue(0, 2_000))
+        assertEquals(0, call.step.rule.audioPlayCount)
+        assertTrue(call.advanceIfDue(1, 10_000))
+        assertEquals("active", call.step.rule.id)
     }
 
     @Test fun otherPromptsSkipTheRingingStageInEveryMode() {

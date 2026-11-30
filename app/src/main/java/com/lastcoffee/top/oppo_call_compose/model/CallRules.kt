@@ -126,8 +126,26 @@ fun CallFlowConfiguration.withProgrammedCallFlow(): CallFlowConfiguration {
     }
     return copy(
         initialStatusId = "dialing",
-        statuses = fixed(statuses),
+        statuses = fixed(statuses).withCorrectedBuiltInPromptAudio(),
     )
+}
+
+private fun List<CallStatusRule>.withCorrectedBuiltInPromptAudio(): List<CallStatusRule> {
+    val noAnswer = singleOrNull { it.id == "no_answer" } ?: return this
+    val unreachable = singleOrNull { it.id == "unreachable" } ?: return this
+    val unreachableMedia = noAnswer.mediaEntryId
+    val noAnswerMedia = unreachable.mediaEntryId
+    if (noAnswer.playSoundOnce || unreachable.playSoundOnce || unreachableMedia != "builtin_unreachable" ||
+        noAnswerMedia !in setOf("builtin_no_answer", "builtin_legacy_no_answer")
+    ) return this
+
+    return map { status ->
+        when (status.id) {
+            noAnswer.id -> status.copy(mediaEntryId = noAnswerMedia)
+            unreachable.id -> status.copy(mediaEntryId = unreachableMedia)
+            else -> status
+        }
+    }
 }
 
 private fun keepRequiredStatuses(statuses: List<CallStatusRule>, previous: List<CallStatusRule>): List<CallStatusRule> {

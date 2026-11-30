@@ -55,8 +55,8 @@ fun CallPromptNumbersScreen(
 
     ExtrasFrame(type.title, onBack) {
         val playbackHint = when (type) {
-            CallPromptType.NO_ANSWER -> "先播完一遍彩铃或音乐，普通铃声响 15 声，再播放无人接听提示。"
-            CallPromptType.BUSY -> "先播放 4 秒彩铃或音乐，普通铃声响 4 声，再播放忙线提示。"
+            CallPromptType.NO_ANSWER -> "彩铃默认播完一遍，可在等待接听规则中设置播放次数。音乐播完一遍，普通铃声响 15 声，随后播放无人接听提示。"
+            CallPromptType.BUSY -> "彩铃默认播 4 秒，可在等待接听规则中设置播放次数。音乐播 4 秒，普通铃声响 4 声，随后播放忙线提示。"
             CallPromptType.VOICEMAIL -> "接通后播放留言引导，随后进入留言中，持续计时直到挂断。"
             else -> "拨号后直接播放对应提示音。"
         }

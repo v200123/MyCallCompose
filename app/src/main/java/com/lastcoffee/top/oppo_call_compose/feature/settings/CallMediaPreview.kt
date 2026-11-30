@@ -35,7 +35,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lastcoffee.top.oppo_call_compose.data.CallPromptType
 import com.lastcoffee.top.oppo_call_compose.data.PhoneExtras
+import com.lastcoffee.top.oppo_call_compose.feature.call.PromptRinging
 import com.lastcoffee.top.oppo_call_compose.feature.call.promptRinging
+import com.lastcoffee.top.oppo_call_compose.feature.call.withWaitingPlayback
 import com.lastcoffee.top.oppo_call_compose.model.CallAudioMode
 import com.lastcoffee.top.oppo_call_compose.model.CallMediaEntry
 import com.lastcoffee.top.oppo_call_compose.model.CallStage
@@ -50,10 +52,11 @@ internal data class CallMediaPreview(
     val leadingMedia: CallMediaPreview? = null,
 )
 
-internal fun CallStatusRule.previewMedia(entry: CallMediaEntry): CallMediaPreview {
-    val playCount = if (playSoundOnce) 1 else audioPlayCount
-    val timed = durationSeconds > 0 || stage == CallStage.DISCONNECTING || stage == CallStage.DISCONNECTED
-    return CallMediaPreview(entry, playCount.coerceIn(0, 99), durationSeconds.takeIf { timed })
+internal fun CallStatusRule.previewMedia(entry: CallMediaEntry, prompt: PromptRinging? = null): CallMediaPreview {
+    val rule = withWaitingPlayback(entry.mode, prompt)
+    val playCount = if (rule.playSoundOnce) 1 else rule.audioPlayCount
+    val timed = rule.durationSeconds > 0 || rule.stage == CallStage.DISCONNECTING || rule.stage == CallStage.DISCONNECTED
+    return CallMediaPreview(entry, playCount.coerceIn(0, 99), rule.durationSeconds.takeIf { timed })
 }
 
 internal fun rulePreviewEntries(
@@ -96,7 +99,7 @@ internal fun rulePreviewEntries(
         ?: return previews
     val plan = promptRinging(type, leadingEntry.mode)
     if (plan.skipWaiting) return previews
-    val leadingMedia = CallMediaPreview(
+    val leadingMedia = waitingRule?.previewMedia(leadingEntry, plan) ?: CallMediaPreview(
         leadingEntry, plan.playCount, plan.durationSeconds.takeIf { it > 0 },
     )
     return previews.map { it.copy(leadingMedia = leadingMedia) }
@@ -218,7 +221,7 @@ private fun CallMediaClipDialog(
                                         if (preview.playCount > 0) setOnCompletionListener {
                                             completedPlays++
                                             if (completedPlays >= preview.playCount) finishMedia()
-                                            else runCatching { seekTo(0); start() }.onFailure { fail() }
+                                            else runCatching { start() }.onFailure { fail() }
                                         }
                                         setOnErrorListener { _, _, _ -> fail(); true }
                                         runCatching { setVideoURI(Uri.fromFile(File(entry.filePath))) }.onFailure { fail() }

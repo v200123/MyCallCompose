@@ -1,5 +1,6 @@
 package com.lastcoffee.top.oppo_call_compose.feature.call
 
+import com.lastcoffee.top.oppo_call_compose.model.CallAudioMode
 import com.lastcoffee.top.oppo_call_compose.model.CallFlowConfiguration
 import com.lastcoffee.top.oppo_call_compose.model.CallStage
 import com.lastcoffee.top.oppo_call_compose.model.CallStatusRule
@@ -15,18 +16,12 @@ internal class CallRuleExecutor(
     promptStatusId: String? = null,
     private val promptWaitSeconds: Int? = null,
     private val promptRinging: PromptRinging? = null,
+    waitingMediaMode: CallAudioMode? = null,
 ) {
     data class Step(val rule: CallStatusRule, val revision: Long)
 
     val statuses = configuration.statuses.ifEmpty { defaultCallStatuses() }.map { rule ->
-        if (rule.stage == CallStage.WAITING && promptRinging != null && promptStatusId != null) {
-            rule.copy(
-                durationSeconds = promptRinging.durationSeconds,
-                audioPlayCount = promptRinging.playCount,
-                playSoundOnce = false,
-                useDefaultPromptWait = false,
-            )
-        } else rule
+        rule.withWaitingPlayback(waitingMediaMode, promptRinging.takeIf { promptStatusId != null })
     }
     private val rules = statuses.associateBy { it.id }
     private val promptRule = promptStatusId?.let(rules::get)?.takeIf {

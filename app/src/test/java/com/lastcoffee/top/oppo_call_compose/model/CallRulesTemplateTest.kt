@@ -90,6 +90,41 @@ class CallRulesTemplateTest {
         assertEquals("disconnecting", fixed.statuses.first { it.id == "no_answer" }.timeoutTargetId)
     }
 
+    @Test fun programmedFlowCorrectsReciprocalBuiltInPromptAudio() {
+        val defaults = CallFlowConfiguration().withProgrammedCallFlow()
+        for (noAnswerMediaId in listOf("builtin_no_answer", "builtin_legacy_no_answer")) {
+            val edited = defaults.copy(statuses = defaults.statuses.map { status ->
+                when (status.id) {
+                    "no_answer" -> status.copy(mediaEntryId = "builtin_unreachable", audioPlayCount = 2)
+                    "unreachable" -> status.copy(mediaEntryId = noAnswerMediaId, name = "自定义状态名")
+                    else -> status
+                }
+            })
+
+            val fixed = edited.withProgrammedCallFlow().statuses.associateBy { it.id }
+
+            assertEquals(edited.statuses.first { it.id == "no_answer" }.copy(mediaEntryId = noAnswerMediaId),
+                fixed.getValue("no_answer"))
+            assertEquals(edited.statuses.first { it.id == "unreachable" }.copy(mediaEntryId = "builtin_unreachable"),
+                fixed.getValue("unreachable"))
+        }
+    }
+
+    @Test fun programmedFlowPreservesCustomAndOneSidedPromptAudioChanges() {
+        val defaults = CallFlowConfiguration().withProgrammedCallFlow()
+        for (unreachableMediaId in listOf("builtin_unreachable", "imported-prompt")) {
+            val edited = defaults.copy(statuses = defaults.statuses.map { status ->
+                when (status.id) {
+                    "no_answer" -> status.copy(mediaEntryId = "builtin_unreachable")
+                    "unreachable" -> status.copy(mediaEntryId = unreachableMediaId)
+                    else -> status
+                }
+            })
+
+            assertEquals(edited, edited.withProgrammedCallFlow())
+        }
+    }
+
     @Test fun serviceNumberUsesAvatarLayoutByDefault() {
         assertEquals(CallScreenVariant.WITH_AVATAR, CallScreenVariant.forNumber("10086"))
         assertEquals(CallScreenVariant.WITHOUT_AVATAR, CallScreenVariant.forNumber("136 5817 0135"))
