@@ -45,6 +45,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -155,7 +157,7 @@ internal fun InCallScreen(
         ?: CallPromptType.entries.firstOrNull { it.legacyStatusId == extras.statusFor(number) }
     val requestedPromptId = promptType?.let { extras.promptRuleFor(it) } ?: extras.statusFor(number)
     val promptRuleId = configuration.statuses.firstOrNull {
-        it.id == requestedPromptId && (it.stage == CallStage.OUTCOME || it.stage == CallStage.VOICEMAIL)
+        it.id == requestedPromptId && it.stage.isPrompt
     }?.id ?: configuration.statuses.firstOrNull { it.id == promptType?.legacyStatusId }?.id
     val waitingRule = configuration.statuses.firstOrNull { it.stage == CallStage.WAITING }
     val waitingMedia = remember(number, mode, waitingMediaId, waitingRule?.mediaEntryId, mediaEntries, extras) {
@@ -204,12 +206,16 @@ internal fun InCallScreen(
     val lifecycleOwner = context as? LifecycleOwner
     var isResumed by remember { mutableStateOf(lifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) ?: true) }
     val contact = resolvedContact
-    val promptTargetRule = promptRuleId?.let { selectedId ->
-        executor.statuses.firstOrNull { it.id == selectedId }
-    }
-    val promptRuleActive = activeStatusId == promptTargetRule?.id
+    val noAnswerType = CallPromptType.NO_ANSWER
+    val noAnswerRuleId = executor.statuses.firstOrNull {
+        it.id == extras.promptRuleFor(noAnswerType) && noAnswerType.acceptsRule(it)
+    }?.id ?: executor.statuses.firstOrNull { it.id == noAnswerType.legacyStatusId }?.id
+    val manualNoAnswer = noAnswerRuleId != null && executionStep.requestedPromptId == noAnswerRuleId
+    val activePromptType = if (manualNoAnswer) noAnswerType else promptType
+    val activePromptId = if (manualNoAnswer) noAnswerRuleId else promptRuleId
+    val promptRuleActive = activeStatusId == activePromptId
     val callOutcome = activeRule.outcome?.let { value -> CallOutcome.entries.firstOrNull { it.name == value } }
-        ?: if (promptRuleActive) when (promptType) {
+        ?: if (promptRuleActive) when (activePromptType) {
             CallPromptType.POWER_OFF -> CallOutcome.POWERED_OFF
             CallPromptType.EMPTY_NUMBER -> CallOutcome.EMPTY_NUMBER
             CallPromptType.BUSY -> CallOutcome.BUSY
@@ -224,7 +230,7 @@ internal fun InCallScreen(
     val hasCallerAvatar = screenVariant == CallScreenVariant.WITH_AVATAR
     val avatarBitmap = remember(extras.avatarPhotoFor(number)) { decodeAvatarFile(extras.avatarPhotoFor(number)) }
     val location = extras.locationFor(number) ?: resolvedLocation ?: contact?.location ?: "未知归属地"
-    val currentMedia = remember(activeRule, mediaEntries, waitingMedia, promptRuleActive, promptType) {
+    val currentMedia = remember(activeRule, mediaEntries, waitingMedia, promptRuleActive, activePromptType) {
         val selectedMedia = mediaEntries.firstOrNull {
             it.id == activeRule.mediaEntryId && (it.mode.isCallMode ||
                     (activeRule.stage in setOf(CallStage.OUTCOME, CallStage.VOICEMAIL, CallStage.ACTIVE) && it.mode == CallAudioMode.STATUS_SOUND)) && it.mode.acceptsMimeType(it.mimeType) &&
@@ -234,10 +240,10 @@ internal fun InCallScreen(
         else if (selectedMedia != null) selectedMedia
         else if (activeRule.stage == CallStage.WAITING) waitingMedia
         else if (promptRuleActive) mediaEntries.firstOrNull {
-            it.id == promptType?.defaultMediaId && File(it.filePath).isFile
+            it.id == activePromptType?.defaultMediaId && File(it.filePath).isFile
         } else null
     }
-    val currentSound = remember(activeRule.soundEntryId, activeRule.playSoundOnce, activeRule.soundMuted, mediaEntries, promptType, callState) {
+    val currentSound = remember(activeRule.soundEntryId, activeRule.playSoundOnce, activeRule.soundMuted, mediaEntries) {
         if (!activeRule.playSoundOnce || activeRule.soundMuted) null else mediaEntries.firstOrNull {
             it.id == activeRule.soundEntryId && it.mimeType.startsWith("audio/") && File(it.filePath).exists()
         }
@@ -393,9 +399,9 @@ internal fun InCallScreen(
         }
     }
 
-    DisposableEffect(stepRevision, promptRuleActive, promptType, promptUsesRuleAudio, isResumed) {
+    DisposableEffect(stepRevision, promptRuleActive, activePromptType, promptUsesRuleAudio, isResumed) {
         if (promptRuleActive && !promptUsesRuleAudio && isResumed) {
-            val rawId = when (promptType) {
+            val rawId = when (activePromptType) {
                 CallPromptType.POWER_OFF -> R.raw.legacy_power_off
                 CallPromptType.EMPTY_NUMBER -> R.raw.audio_empty_number
                 CallPromptType.BUSY -> R.raw.audio_user_busy
@@ -423,9 +429,8 @@ internal fun InCallScreen(
         } else onDispose { }
     }
 
-    // This entry owns the timer even while the screen is paused. Changing entries
-    // cancels it, and the revision check also rejects callbacks already queued.
-    LaunchedEffect(stepRevision) {
+    // Changing the requested prompt can update the deadline without restarting the current media.
+    LaunchedEffect(executor, executionStep) {
         val revision = stepRevision
         while (executor.isCurrent(revision)) {
             val remaining = executor.remainingMillis(SystemClock.elapsedRealtime()) ?: return@LaunchedEffect
@@ -559,7 +564,9 @@ internal fun InCallScreen(
     }
     fun ruleFor(id: CallButtonId) = activeRule.buttons.firstOrNull { it.id == id }
         ?: defaultButtons(activeRule.stage).first { it.id == id }
-    val outgoingRow = callState == CallSessionState.DIALING || callState == CallSessionState.WAITING_FOR_ANSWER
+    val canSelectNoAnswer = isOutgoing && connectedAt == null && noAnswerRuleId != null &&
+        promptType != noAnswerType && !manualNoAnswer
+    var showPromptMenu by remember(executor, canSelectNoAnswer) { mutableStateOf(false) }
 
     Surface(color = Color.Transparent, modifier = Modifier.fillMaxSize().drawWithContent {
         // The call Activity switches from an opaque page to a transparent
@@ -640,12 +647,29 @@ internal fun InCallScreen(
                         }
                     }
                 }
-                CallStatusLine(
-                    statusText = statusDisplay.text,
-                    statusSeconds = statusSeconds,
-                    modifier = Modifier.padding(top = statusTop),
-                    simSlot = simSlot.takeIf { extras.dualSimDisplayEnabled },
-                )
+                Box(Modifier.padding(top = statusTop)) {
+                    val statusAction = if (canSelectNoAnswer) Modifier.clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClickLabel = "通话操作",
+                        role = Role.Button,
+                        onClick = { showPromptMenu = true },
+                    ) else Modifier
+                    CallStatusLine(
+                        statusText = statusDisplay.text,
+                        statusSeconds = statusSeconds,
+                        modifier = statusAction,
+                        simSlot = simSlot.takeIf { extras.dualSimDisplayEnabled },
+                    )
+                    if (canSelectNoAnswer) {
+                        DropdownMenu(expanded = showPromptMenu, onDismissRequest = { showPromptMenu = false }) {
+                            DropdownMenuItem(text = { Text("无人接听") }, onClick = {
+                                showPromptMenu = false
+                                noAnswerRuleId?.let { transitionToStatus(it) }
+                            })
+                        }
+                    }
+                }
                 if (isOutgoing && ringbackVideoError) {
                     Text("彩铃视频无法播放，请重新选择", color = Color(0xFFFFC9C9), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                 }

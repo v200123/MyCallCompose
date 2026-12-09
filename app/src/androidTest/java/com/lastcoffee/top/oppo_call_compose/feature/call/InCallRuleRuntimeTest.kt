@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lastcoffee.top.oppo_call_compose.model.CallAudioMode
@@ -135,6 +136,54 @@ class InCallRuleRuntimeTest {
         assertEquals(1, completions.get())
     }
 
+    private fun launchTimedNoAnswer(extras: PhoneExtras, dialingSeconds: Int) {
+        val defaults = CallFlowConfiguration().withProgrammedCallFlow()
+        val configuration = defaults.copy(statuses = defaults.statuses.map { status ->
+            when (status.id) {
+                "dialing" -> status.copy(durationSeconds = dialingSeconds)
+                "waiting" -> status.copy(displayText = "前置等待中")
+                "no_answer" -> status.copy(
+                    displayText = "无人接听提示", durationSeconds = 3, waitBeforePromptSeconds = 4,
+                )
+                else -> status
+            }
+        })
+        compose.setContent {
+            OPPO_Call_ComposeTheme {
+                InCallScreen(
+                    number = "13700000007", mode = CallAudioMode.DEFAULT_TONE,
+                    initialStatusId = configuration.initialStatusId, configuration = configuration,
+                    mediaEntries = emptyList(), extras = extras,
+                    onCallFinished = { finished.set(it); completions.incrementAndGet() },
+                )
+            }
+        }
+    }
+
+    @Test fun noAnswerCanBeSelectedDuringDialingAndWaitsBeforePlaying() {
+        launchTimedNoAnswer(PhoneExtras(), dialingSeconds = 5)
+
+        compose.onNodeWithText("正在拨号").performClick()
+        compose.onNodeWithText("无人接听").performClick()
+        waitForText("前置等待中")
+        compose.onNodeWithText("无人接听提示").assertDoesNotExist()
+        waitForText("无人接听提示")
+        compose.waitUntil(8_000) { finished.get() != null }
+        assertFalse(finished.get()!!.wasConnected)
+        assertEquals(1, completions.get())
+    }
+
+    @Test fun unansweredNumberPoolUsesTheSameWaitWithoutMedia() {
+        launchTimedNoAnswer(PhoneExtras(promptNumbers = mapOf("13700000007" to CallPromptType.NO_ANSWER)), dialingSeconds = 1)
+
+        waitForText("前置等待中")
+        compose.onNodeWithText("无人接听提示").assertDoesNotExist()
+        waitForText("无人接听提示")
+        compose.waitUntil(8_000) { finished.get() != null }
+        assertFalse(finished.get()!!.wasConnected)
+        assertEquals(1, completions.get())
+    }
+
     @Test fun voicemailGreetingConnectsAndContinuesIntoTheMessage() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val greeting = File(context.cacheDir, "voicemail-preview-greeting.mp3")
@@ -191,7 +240,7 @@ class InCallRuleRuntimeTest {
         compose.onNodeWithText("12#").assertIsDisplayed()
         compose.onNodeWithText("规则自动通话").assertIsDisplayed()
         screenshot("automatic-keypad")
-        compose.onNodeWithContentDescription("拨号盘").performClick()
+        pressBack()
         waitForText("规则自动保持")
         screenshot("automatic-hold")
         compose.waitUntil(10_000) { finished.get() != null }
