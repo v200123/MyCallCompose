@@ -22,3 +22,6 @@ local.properties
 /app/release/baselineProfiles/
 /release/
 /outputs/
+
+# 本地工作区数据
+.workbuddy-ai/
