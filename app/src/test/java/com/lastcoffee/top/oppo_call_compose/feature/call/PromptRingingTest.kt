@@ -13,11 +13,15 @@ class PromptRingingTest {
         mode: CallAudioMode,
         playCount: Int = 0,
         useDefaultWait: Boolean = true,
+        waitBeforePromptSeconds: Int? = null,
     ) = CallRuleExecutor(
         CallFlowConfiguration().let { defaults ->
             defaults.copy(statuses = defaults.statuses.map { rule ->
-                if (rule.id == "waiting") rule.copy(audioPlayCount = playCount, useDefaultPromptWait = useDefaultWait)
-                else rule
+                when (rule.id) {
+                    "waiting" -> rule.copy(audioPlayCount = playCount, useDefaultPromptWait = useDefaultWait)
+                    type?.legacyStatusId -> rule.copy(waitBeforePromptSeconds = waitBeforePromptSeconds)
+                    else -> rule
+                }
             }).withProgrammedCallFlow()
         }, "dialing", 0,
         promptStatusId = type?.legacyStatusId,
@@ -85,6 +89,21 @@ class PromptRingingTest {
         assertFalse(call.audioFinished(1, 9_999))
         assertTrue(call.advanceIfDue(1, 10_000))
         assertEquals("no_answer", call.step.rule.id)
+    }
+
+    @Test fun timedPromptWaitTakesPriorityOverRingingPresets() {
+        val types = listOf(CallPromptType.NO_ANSWER, CallPromptType.POWER_OFF)
+        for (type in types) {
+            val call = runner(type, CallAudioMode.RINGBACK, playCount = 3, waitBeforePromptSeconds = 6)
+            assertTrue(call.advanceIfDue(0, 2_000))
+            assertEquals("waiting", call.step.rule.id)
+            assertEquals(6_000L, call.remainingMillis(2_000))
+            assertFalse(call.audioFinished(1, 3_000))
+            assertFalse(call.advanceIfDue(1, 7_999))
+            assertTrue(call.advanceIfDue(1, 8_000))
+            assertEquals(type.legacyStatusId, call.step.rule.id)
+            assertNull(call.timing.connectedAtElapsedMillis)
+        }
     }
 
     @Test fun defaultRingbackStillUsesTheNormalCallDeadline() {

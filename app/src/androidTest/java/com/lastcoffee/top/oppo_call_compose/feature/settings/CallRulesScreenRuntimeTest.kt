@@ -4,10 +4,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lastcoffee.top.oppo_call_compose.data.PhoneExtras
 import com.lastcoffee.top.oppo_call_compose.model.CallFlowConfiguration
@@ -69,5 +77,31 @@ class CallRulesScreenRuntimeTest {
 
         compose.onNodeWithText("已保存的等待").assertIsDisplayed()
         compose.onNodeWithText("等待接听 · 7 秒").assertIsDisplayed()
+    }
+
+    @Test fun optionalPromptWaitCanBeValidatedSavedAndTurnedOff() {
+        val defaults = CallFlowConfiguration()
+        var configuration by mutableStateOf(defaults.copy(statuses = defaults.statuses.filter { it.id == "no_answer" }))
+        compose.setContent {
+            CallRulesScreen(configuration, PhoneExtras(), emptyList(), onAddMedia = {}, onBack = {},
+                onSave = { configuration = configuration.copy(statuses = it) })
+        }
+
+        val editor = compose.onNode(hasScrollAction() and hasAnyAncestor(isDialog()))
+        compose.onNodeWithText("编辑").performClick()
+        editor.performScrollToNode(hasText("前置等待"))
+        compose.onNodeWithText("前置等待").assertIsOff().performClick()
+        editor.performScrollToNode(hasText("前置等待（秒）"))
+        compose.onNodeWithText("前置等待（秒）").performTextReplacement("0")
+        compose.onNodeWithText("保存").assertIsNotEnabled()
+        compose.onNodeWithText("前置等待（秒）").performTextReplacement("6")
+        compose.onNodeWithText("保存").performClick()
+        compose.onNodeWithText("前置等待 · 6 秒").assertIsDisplayed()
+
+        compose.onNodeWithText("编辑").performClick()
+        editor.performScrollToNode(hasText("前置等待"))
+        compose.onNodeWithText("前置等待").performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle { assertEquals(null, configuration.statuses.single().waitBeforePromptSeconds) }
     }
 }

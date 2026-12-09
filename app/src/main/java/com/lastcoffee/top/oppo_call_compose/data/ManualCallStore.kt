@@ -31,6 +31,7 @@ import com.lastcoffee.top.oppo_call_compose.model.CallScreenVariant
 import com.lastcoffee.top.oppo_call_compose.model.CallStatusDisplayMode
 import com.lastcoffee.top.oppo_call_compose.model.CallStage
 import com.lastcoffee.top.oppo_call_compose.model.DEFAULT_WAITING_SECONDS
+import com.lastcoffee.top.oppo_call_compose.model.MAX_STATUS_DURATION_SECONDS
 import com.lastcoffee.top.oppo_call_compose.model.CallStatusRule
 import com.lastcoffee.top.oppo_call_compose.model.CallVisualStyle
 import com.lastcoffee.top.oppo_call_compose.model.defaultCallStatuses
@@ -395,7 +396,10 @@ private fun CallMediaEntity.toCallMediaEntry() = CallMediaEntry(id, CallAudioMod
 private fun normalizeStatuses(statuses: List<CallStatusRule>): List<CallStatusRule> {
     val validIds = statuses.map(CallStatusRule::id).toSet()
     return statuses.map { status -> status.copy(
-        durationSeconds = status.durationSeconds.coerceIn(0, 86_400),
+        durationSeconds = status.durationSeconds.coerceIn(0, MAX_STATUS_DURATION_SECONDS),
+        waitBeforePromptSeconds = status.waitBeforePromptSeconds?.takeIf {
+            status.stage.isPrompt && it in 1..MAX_STATUS_DURATION_SECONDS
+        },
         audioPlayCount = status.audioPlayCount.coerceIn(0, 99),
         timeoutTargetId = status.timeoutTargetId?.takeIf { it in validIds },
         buttons = status.buttons.map { button -> button.copy(
@@ -431,6 +435,7 @@ private fun encodeStatuses(statuses: List<CallStatusRule>): JSONArray = JSONArra
             put("soundMuted", status.soundMuted)
             put("audioPlayCount", status.audioPlayCount)
             if (status.id == "waiting") put("useDefaultPromptWait", status.useDefaultPromptWait)
+            status.waitBeforePromptSeconds?.let { put("waitBeforePromptSeconds", it) }
             put("callerNameStyle", status.callerNameStyle.toJson())
             put("callerNumberStyle", status.callerNumberStyle.toJson())
             put("locationTextStyle", status.locationTextStyle.toJson())
@@ -502,6 +507,9 @@ private fun decodeStatuses(statusesJson: JSONArray, legacy: Boolean): List<CallS
                 useDefaultPromptWait = id == "waiting" && item.optBoolean(
                     "useDefaultPromptWait", !legacy && duration == DEFAULT_WAITING_SECONDS,
                 ),
+                waitBeforePromptSeconds = item.optInt("waitBeforePromptSeconds").takeIf {
+                    stage.isPrompt && it in 1..MAX_STATUS_DURATION_SECONDS
+                },
                 callerNameStyle = item.optJSONObject("callerNameStyle")?.toVisualStyle() ?: CallVisualStyle(),
                 callerNumberStyle = item.optJSONObject("callerNumberStyle")?.toVisualStyle() ?: CallVisualStyle(),
                 locationTextStyle = item.optJSONObject("locationTextStyle")?.toVisualStyle() ?: CallVisualStyle(),

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -59,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -76,6 +78,8 @@ import com.lastcoffee.top.oppo_call_compose.model.BUILT_IN_WAITING_TONE_ID
 import com.lastcoffee.top.oppo_call_compose.model.CallStage
 import com.lastcoffee.top.oppo_call_compose.model.CallStatusDisplayMode
 import com.lastcoffee.top.oppo_call_compose.model.CallStatusRule
+import com.lastcoffee.top.oppo_call_compose.model.DEFAULT_WAITING_SECONDS
+import com.lastcoffee.top.oppo_call_compose.model.MAX_STATUS_DURATION_SECONDS
 import com.lastcoffee.top.oppo_call_compose.model.REMOTE_HANGUP_STATUS_ID
 import com.lastcoffee.top.oppo_call_compose.model.defaultCallStatuses
 import com.lastcoffee.top.oppo_call_compose.model.defaultDisplayText
@@ -206,7 +210,10 @@ fun CallRulesScreen(
                                 }
                                 Text("${if (remoteHangup) status.name else status.stage.title} · $durationLabel", color = Color(0xFF707782))
                                 if (status.stage == CallStage.WAITING) {
-                                    Text("无人接听和忙线先按号码模式响铃，其他提示直接播放", color = Color(0xFF707782), fontSize = 12.sp)
+                                    Text("无人接听和忙线默认按号码音频模式响铃", color = Color(0xFF707782), fontSize = 12.sp)
+                                }
+                                status.waitBeforePromptSeconds?.let { seconds ->
+                                    Text("前置等待 · $seconds 秒", color = Color(0xFF707782), fontSize = 12.sp)
                                 }
                                 val audioName = if (status.playSoundOnce) {
                                     if (status.soundMuted) "静音" else mediaEntries.firstOrNull { it.id == status.soundEntryId }?.title ?: "未选择提示音"
@@ -273,6 +280,10 @@ private fun StatusEditorDialog(
     var displayModeMenu by remember { mutableStateOf(false) }
     var duration by remember(initial) { mutableStateOf(initial.durationSeconds.toString()) }
     var useDefaultPromptWait by remember(initial) { mutableStateOf(initial.useDefaultPromptWait) }
+    var waitBeforePrompt by remember(initial) { mutableStateOf(initial.waitBeforePromptSeconds != null) }
+    var promptWaitInput by remember(initial) {
+        mutableStateOf((initial.waitBeforePromptSeconds ?: DEFAULT_WAITING_SECONDS).toString())
+    }
     var importing by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
     var mediaEntryId by remember(initial) { mutableStateOf(initial.mediaEntryId) }
@@ -328,15 +339,18 @@ private fun StatusEditorDialog(
         }
     }
     val busy = saving || importing
-    val durationSeconds = duration.toIntOrNull()?.takeIf { it in 0..86_400 }
+    val durationSeconds = duration.toIntOrNull()?.takeIf { it in 0..MAX_STATUS_DURATION_SECONDS }
+    val promptWaitSeconds = promptWaitInput.toIntOrNull()?.takeIf { it in 1..MAX_STATUS_DURATION_SECONDS }
+    val needsPromptWait = initial.stage.isPrompt && waitBeforePrompt
     val playCount = if (playSoundOnce || !repeatAudio) 1 else audioPlayCount.toIntOrNull()
-    val draft = if (durationSeconds != null && playCount != null) {
+    val draft = if (durationSeconds != null && playCount != null && (!needsPromptWait || promptWaitSeconds != null)) {
         initial.copy(
             name = if (canEditName) name.ifBlank { "未命名状态" } else initial.name,
             displayText = displayText.trim().ifEmpty { null },
             displayMode = displayMode,
             durationSeconds = durationSeconds,
             useDefaultPromptWait = useDefaultPromptWait,
+            waitBeforePromptSeconds = promptWaitSeconds.takeIf { needsPromptWait },
             mediaEntryId = mediaEntryId,
             soundEntryId = soundEntryId,
             playSoundOnce = playSoundOnce,
@@ -395,6 +409,34 @@ private fun StatusEditorDialog(
                         },
                         label = { Text("状态时长（秒）") },
                         isError = durationSeconds == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        enabled = !busy,
+                    )
+                }
+                if (initial.stage.isPrompt) item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(48.dp).toggleable(
+                            value = waitBeforePrompt,
+                            enabled = !busy,
+                            role = Role.Checkbox,
+                            onValueChange = { waitBeforePrompt = it },
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = waitBeforePrompt, onCheckedChange = null, enabled = !busy,
+                            modifier = Modifier.padding(horizontal = 12.dp))
+                        Text("前置等待")
+                    }
+                    if (waitBeforePrompt) OutlinedTextField(
+                        value = promptWaitInput,
+                        onValueChange = { promptWaitInput = it.filter(Char::isDigit).take(5) },
+                        label = { Text("前置等待（秒）") },
+                        supportingText = {
+                            Text(if (promptWaitSeconds == null) "请输入 1–$MAX_STATUS_DURATION_SECONDS 秒"
+                                else "从进入「等待接听」开始计时")
+                        },
+                        isError = promptWaitSeconds == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         enabled = !busy,

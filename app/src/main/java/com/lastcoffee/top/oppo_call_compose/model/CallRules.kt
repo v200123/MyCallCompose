@@ -23,7 +23,9 @@ enum class CallAudioMode(val title: String) {
 enum class CallStage(val title: String) {
     DIALING("正在呼叫"), WAITING("等待接听"), OUTCOME("播放提示"), ACTIVE("通话中"), HOLD("保持"),
     VOICEMAIL("语音留言"),
-    DISCONNECTING("正在挂断"), DISCONNECTED("已挂断")
+    DISCONNECTING("正在挂断"), DISCONNECTED("已挂断");
+
+    internal val isPrompt: Boolean get() = this == OUTCOME || this == VOICEMAIL
 }
 
 enum class CallStatusDisplayMode(val title: String) {
@@ -90,6 +92,8 @@ data class CallStatusRule(
     val useDefaultPromptWait: Boolean = false,
     val displayText: String? = null,
     val displayMode: CallStatusDisplayMode = CallStatusDisplayMode.DEFAULT,
+    /** Optional fixed time in WAITING before entering this prompt. */
+    val waitBeforePromptSeconds: Int? = null,
 )
 
 internal data class CallStatusDisplay(val text: String?, val showsTimer: Boolean)
@@ -261,6 +265,7 @@ fun CallStatusRule.withDefaultStatusAudio(): CallStatusRule {
 }
 
 internal const val DEFAULT_WAITING_SECONDS = 8
+internal const val MAX_STATUS_DURATION_SECONDS = 86_400
 internal const val REMOTE_HANGUP_STATUS_ID = "remote_hangup"
 
 internal val defaultRemoteHangupRule = CallStatusRule(

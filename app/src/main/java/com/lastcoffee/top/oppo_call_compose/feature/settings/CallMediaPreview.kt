@@ -90,18 +90,27 @@ internal fun rulePreviewEntries(
     }
     val type = CallPromptType.entries.firstOrNull { it.legacyStatusId == rule.id }
         ?: CallPromptType.entries.firstOrNull { extras.promptRuleFor(it) == rule.id }
-        ?: return previews
+    val waitSeconds = rule.waitBeforePromptSeconds
+    if (type == null && waitSeconds == null) return previews
     val available = mediaEntries.filter { it.mode.acceptsMimeType(it.mimeType) && File(it.filePath).isFile }
-    val leadingEntry = available.firstOrNull { it.id == waitingRule?.mediaEntryId && it.mode.isCallMode }
-        ?: available.firstOrNull { it.mode == mode && it.id == extras.defaultRingbackId }
-        ?: available.firstOrNull { it.mode == mode }
-        ?: available.firstOrNull { it.mode == CallAudioMode.DEFAULT_TONE }
-        ?: return previews
-    val plan = promptRinging(type, leadingEntry.mode)
-    if (plan.skipWaiting) return previews
-    val leadingMedia = waitingRule?.previewMedia(leadingEntry, plan) ?: CallMediaPreview(
-        leadingEntry, plan.playCount, plan.durationSeconds.takeIf { it > 0 },
-    )
+    val leadingEntry = if (waitSeconds != null && waitingRule?.playSoundOnce == true) {
+        available.firstOrNull { !waitingRule.soundMuted && it.id == waitingRule.soundEntryId }
+    } else {
+        available.firstOrNull { it.id == waitingRule?.mediaEntryId && it.mode.isCallMode }
+            ?: available.firstOrNull { it.mode == mode && it.id == extras.defaultRingbackId }
+            ?: available.firstOrNull { it.mode == mode }
+            ?: available.firstOrNull { it.mode == CallAudioMode.DEFAULT_TONE }
+    } ?: return previews
+    val leadingMedia = if (waitSeconds != null) {
+        val playCount = if (waitingRule?.playSoundOnce == true) 1 else waitingRule?.audioPlayCount ?: 0
+        CallMediaPreview(leadingEntry, playCount, waitSeconds)
+    } else {
+        val plan = type?.let { promptRinging(it, leadingEntry.mode) } ?: return previews
+        if (plan.skipWaiting) return previews
+        waitingRule?.previewMedia(leadingEntry, plan) ?: CallMediaPreview(
+            leadingEntry, plan.playCount, plan.durationSeconds.takeIf { it > 0 },
+        )
+    }
     return previews.map { it.copy(leadingMedia = leadingMedia) }
 }
 

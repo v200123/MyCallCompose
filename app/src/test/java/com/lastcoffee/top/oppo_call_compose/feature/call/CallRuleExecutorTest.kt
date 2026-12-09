@@ -61,6 +61,40 @@ class CallRuleExecutorTest {
         assertEquals("disconnected", runner.step.rule.id)
     }
 
+    private fun timedNoAnswerCall(start: String = "dialing") = CallFlowConfiguration().withProgrammedCallFlow().let { defaults ->
+        val configuration = defaults.copy(statuses = defaults.statuses.map { rule ->
+            if (rule.id == "no_answer") rule.copy(waitBeforePromptSeconds = 6) else rule
+        })
+        CallRuleExecutor(configuration, start, 0)
+    }
+
+    @Test fun manuallySelectedPromptKeepsDialingThenUsesTheTimedWait() {
+        val runner = timedNoAnswerCall()
+
+        assertTrue(runner.moveTo("no_answer", 100))
+        assertEquals("dialing", runner.step.rule.id)
+        assertTrue(runner.advanceIfDue(0, 2_000))
+        assertEquals("waiting", runner.step.rule.id)
+        assertFalse(runner.advanceIfDue(1, 7_999))
+        assertTrue(runner.advanceIfDue(1, 8_000))
+        assertEquals("no_answer", runner.step.rule.id)
+    }
+
+    @Test fun manualSelectionUsesElapsedWaitingTimeAndHangupCancelsIt() {
+        val runner = timedNoAnswerCall(start = "waiting")
+
+        assertTrue(runner.moveTo("no_answer", 4_000))
+        assertEquals(2_000L, runner.remainingMillis(4_000))
+        assertFalse(runner.audioFinished(0, 4_001))
+        assertTrue(runner.hangup(4_002))
+        assertFalse(runner.advanceIfDue(0, 6_000))
+        assertEquals("disconnecting", runner.step.rule.id)
+
+        val pastDeadline = timedNoAnswerCall(start = "waiting")
+        assertTrue(pastDeadline.moveTo("no_answer", 7_000))
+        assertEquals("no_answer", pastDeadline.step.rule.id)
+    }
+
     @Test fun promptNumberHonorsDialingWaitingAndPromptDurations() {
         val defaults = CallFlowConfiguration().withProgrammedCallFlow()
         val configuration = defaults.copy(statuses = defaults.statuses.map { status -> when (status.id) {

@@ -54,7 +54,10 @@ fun CallPromptNumbersScreen(
     val selectedRule = outcomeRules.firstOrNull { it.id == selectedRuleId }
 
     ExtrasFrame(type.title, onBack) {
-        val playbackHint = when (type) {
+        val waitSeconds = selectedRule?.waitBeforePromptSeconds
+        val playbackHint = if (waitSeconds != null) {
+            "拨号后在等待接听阶段停留 $waitSeconds 秒，再进入所选提示规则。"
+        } else when (type) {
             CallPromptType.NO_ANSWER -> "彩铃默认播完一遍，可在等待接听规则中设置播放次数。音乐播完一遍，普通铃声响 15 声，随后播放无人接听提示。"
             CallPromptType.BUSY -> "彩铃默认播 4 秒，可在等待接听规则中设置播放次数。音乐播 4 秒，普通铃声响 4 声，随后播放忙线提示。"
             CallPromptType.VOICEMAIL -> "接通后播放留言引导，随后进入留言中，持续计时直到挂断。"
