@@ -1,10 +1,8 @@
 package com.lastcoffee.top.oppo_call_compose.feature.call
 
 import android.app.Activity
-import android.graphics.PixelFormat
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.graphics.drawable.ColorDrawable
 import java.io.File
 import android.net.Uri
 import android.os.Build
@@ -12,7 +10,6 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.view.WindowManager
 import android.widget.VideoView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -20,8 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,7 +60,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -111,7 +105,6 @@ import com.lastcoffee.top.oppo_call_compose.data.CallPromptType
 import com.lastcoffee.top.oppo_call_compose.data.BadgeRule
 import com.lastcoffee.top.oppo_call_compose.data.normalizePhoneNumber
 import com.lastcoffee.top.oppo_call_compose.ui.common.InCallButtonSurface
-import com.lastcoffee.top.oppo_call_compose.ui.common.InCallPreviewBackdrop
 import com.lastcoffee.top.oppo_call_compose.ui.common.rememberDialpadTone
 import com.lastcoffee.top.oppo_call_compose.ui.common.rememberDialpadToneInteractionSource
 import com.lastcoffee.top.oppo_call_compose.model.defaultCallStatuses
@@ -341,26 +334,6 @@ internal fun InCallScreen(
         }
     }
 
-    DisposableEffect(context) {
-        val window = (context as? Activity)?.window
-        val originalAttributes = window?.attributes?.let { current ->
-            WindowManager.LayoutParams().apply { copyFrom(current) }
-        }
-        val originalWindowBackground = window?.decorView?.background
-        if (window != null) {
-            // Keep the current system wallpaper visible through the call window.
-            window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
-            window.setFormat(PixelFormat.TRANSLUCENT)
-            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-        }
-        onDispose {
-            if (window != null && originalAttributes != null) {
-                window.attributes = originalAttributes
-                window.setBackgroundDrawable(originalWindowBackground)
-            }
-        }
-    }
-
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) isResumed = true
@@ -575,8 +548,10 @@ internal fun InCallScreen(
         drawContent()
     }) {
       Box(modifier = Modifier.fillMaxSize()) {
-        if (isPreview) InCallPreviewBackdrop()
-        else Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
+        val videoSource = currentMedia
+            ?.takeIf { isResumed && !showEndedCall && !ringbackVideoError && it.mimeType.startsWith("video/") }
+            ?.let { Uri.fromFile(File(it.filePath)) }
+        InCallBackdrop(blurWallpaper = videoSource == null)
         if (showEndedCall) {
             EndedCallContent(
                 number = formatOutgoingNumber(number),
@@ -586,8 +561,7 @@ internal fun InCallScreen(
             )
             return@Box
         }
-        val videoSource = currentMedia?.takeIf { it.mimeType.startsWith("video/") }?.filePath?.let { Uri.fromFile(File(it)) }
-        if (isResumed && videoSource != null && !ringbackVideoError) {
+        if (videoSource != null) {
             key(stepRevision, videoSource) {
                 RingbackVideo(
                     uri = videoSource,
@@ -859,12 +833,25 @@ private fun SimBadge(slot: Int) {
 @Composable
 private fun InCallHangup(rule: CallButtonRule, enabled: Boolean, onClick: () -> Unit) {
     val label = rule.label?.takeIf { it.isNotBlank() } ?: "挂断"
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     Column(
         modifier = Modifier.width(88.dp).offset(rule.visualStyle.offsetXdp.dp, rule.visualStyle.offsetYdp.dp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(modifier = Modifier.size(66.dp), contentAlignment = Alignment.Center) {
+        InCallButtonSurface(
+            pressed = pressed,
+            enabled = enabled,
+            customColor = Color.Transparent,
+            glowColor = Color(0xFFFF766C),
+        ) {
             if (rule.visualStyle.backgroundColorArgb == null && rule.visualStyle.textColorArgb == null) {
                 Image(painterResource(R.drawable.incall_btn_reject), contentDescription = label,
                     modifier = Modifier.size(68.dp), alpha = if (enabled) 1f else 0.4f)
@@ -925,13 +912,13 @@ private fun RingbackVideo(uri: Uri, playCount: Int, onError: () -> Unit, onStart
 private fun InCallAction(label: String, icon: Painter?, selected: Boolean, enabled: Boolean, visualStyle: CallVisualStyle = CallVisualStyle(), iconSizeDp: Int = 36, tintIcon: Boolean = true, accessibilityLabel: String = label, onClick: () -> Unit) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, tween(if (pressed) 50 else 150), label = "call button press")
     Column(modifier = Modifier.width(88.dp).offset(visualStyle.offsetXdp.dp, visualStyle.offsetYdp.dp)
         .semantics { this.selected = selected }
         .clickable(enabled = enabled, role = Role.Button, interactionSource = interactionSource, indication = null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         InCallButtonSurface(
-            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
-            selected = enabled && selected,
+            selected = selected,
+            pressed = pressed,
+            enabled = enabled,
             customColor = visualStyle.backgroundColorArgb?.let { Color(it.toULong()) },
         ) {
             if (icon != null) Image(icon, contentDescription = accessibilityLabel, modifier = Modifier.size(iconSizeDp.dp), alpha = if (enabled) 1f else 0.3f, colorFilter = if (tintIcon) ColorFilter.tint(visualStyle.textColor(if (selected && enabled) Color.Black else Color.White)) else null)
@@ -956,11 +943,13 @@ private fun InCallDtmfPad(digits: String, onDigit: (String) -> Unit, toneEnabled
                     val interactionSource = rememberDialpadToneInteractionSource(digit, playTone)
                     val pressed by interactionSource.collectIsPressedAsState()
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        InCallButtonSurface(modifier = Modifier.clickable(interactionSource = interactionSource, indication = null, role = Role.Button) { onDigit(digit) }, selected = pressed) {
-                            val foreground = if (pressed) Color.Black else Color.White
+                        InCallButtonSurface(
+                            modifier = Modifier.clickable(interactionSource = interactionSource, indication = null, role = Role.Button) { onDigit(digit) },
+                            pressed = pressed,
+                        ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                Text(digit, color = foreground, fontSize = 32.sp, lineHeight = 34.sp, fontWeight = FontWeight.Medium)
-                                if (letters.isNotEmpty()) Text(letters, color = foreground, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium)
+                                Text(digit, color = Color.White, fontSize = 32.sp, lineHeight = 34.sp, fontWeight = FontWeight.Medium)
+                                if (letters.isNotEmpty()) Text(letters, color = Color.White, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
