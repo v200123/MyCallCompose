@@ -21,6 +21,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+/** 按钮底色的透明度，整体越小越透，便于让通话背景透出来。 */
+private const val FillAlphaCenter = 0.52f
+private const val FillAlphaMiddle = 0.48f
+private const val FillAlphaEdge = 0.22f
+private const val RimAlphaStart = 0.36f
+private const val RimAlphaMiddle = 0.06f
+private const val RimAlphaEnd = 0.24f
+
 /** 16.22.0 call_button_circle.xml: 66dp, #29999999; selected fills white. */
 @Composable
 internal fun InCallButtonSurface(
@@ -43,14 +51,18 @@ internal fun InCallButtonSurface(
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val radius = size.minDimension / 2f
                 val fill = Brush.radialGradient(
-                    0f to Color(0xFF17221D).copy(alpha = 0.77f),
-                    0.70f to Color(0xFF34423B).copy(alpha = 0.74f),
-                    1f to Color(0xFF9CA9A3).copy(alpha = 0.39f),
+                    0f to Color(0xFF17221D).copy(alpha = FillAlphaCenter),
+                    0.70f to Color(0xFF34423B).copy(alpha = FillAlphaMiddle),
+                    1f to Color(0xFF9CA9A3).copy(alpha = FillAlphaEdge),
                     center = center,
                     radius = radius,
                 )
                 val rim = Brush.linearGradient(
-                    listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.28f)),
+                    listOf(
+                        Color.White.copy(alpha = RimAlphaStart),
+                        Color.White.copy(alpha = RimAlphaMiddle),
+                        Color.White.copy(alpha = RimAlphaEnd),
+                    ),
                 )
                 onDrawBehind {
                     if (selected || customColor != null) drawCircle(background, radius)

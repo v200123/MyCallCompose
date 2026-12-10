@@ -1,6 +1,7 @@
 package com.lastcoffee.top.oppo_call_compose.feature.call
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
@@ -53,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -266,6 +268,7 @@ private fun DetailHeader(
     showVideo: Boolean,
     onDial: () -> Unit,
 ) {
+    val context = LocalContext.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.oppo_pb_ic_default_large_photo), "联系人头像", Modifier.size(86.dp))
         Column(
@@ -296,7 +299,9 @@ private fun DetailHeader(
             DetailAction("拨号", R.drawable.oppo_pb_dr_detail_call_normal, Modifier.weight(1f), onClick = onDial)
             DetailAction("短信", R.drawable.oppo_pb_dr_detail_sms_normal, Modifier.weight(1f)) {}
             if (showVideo) {
-                DetailAction("视频通话", R.drawable.oppo_pb_dr_video_call_disabled, Modifier.weight(1f), enabled = false) {}
+                DetailAction("视频通话", R.drawable.oppo_pb_dr_video_call_normal, Modifier.weight(1f)) {
+                    Toast.makeText(context, "暂不支持视频通话", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
