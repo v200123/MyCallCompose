@@ -11,9 +11,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toDrawable
 import com.lastcoffee.top.oppo_call_compose.ui.common.InCallPreviewBackdrop
@@ -54,4 +57,24 @@ internal fun InCallBackdrop(blurWallpaper: Boolean) {
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
+}
+
+@Composable
+internal fun RingbackControlsScrim(controlsHeightPx: Int, spaceBelowControls: Dp) {
+    Box(
+        Modifier.fillMaxSize().drawWithCache {
+            val controlsTop = if (controlsHeightPx > 0) {
+                size.height - controlsHeightPx - spaceBelowControls.toPx()
+            } else {
+                size.height * 0.42f
+            }
+            val fadeEnd = controlsTop.coerceAtLeast(1f)
+            val shade = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)),
+                startY = (fadeEnd - 96.dp.toPx()).coerceAtLeast(0f),
+                endY = fadeEnd,
+            )
+            onDrawBehind { drawRect(shade) }
+        },
+    )
 }

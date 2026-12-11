@@ -62,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -540,6 +541,10 @@ internal fun InCallScreen(
     val canSelectNoAnswer = isOutgoing && connectedAt == null && noAnswerRuleId != null &&
         promptType != noAnswerType && !manualNoAnswer
     var showPromptMenu by remember(executor, canSelectNoAnswer) { mutableStateOf(false) }
+    var callControlsHeight by remember { mutableIntStateOf(0) }
+    val measureCallControls = Modifier.onSizeChanged { callControlsHeight = it.height }
+    val navigationPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val hangupAreaHeight = if (dialpadOpen) 48.dp else 84.dp
 
     Surface(color = Color.Transparent, modifier = Modifier.fillMaxSize().drawWithContent {
         // The call Activity switches from an opaque page to a transparent
@@ -576,12 +581,19 @@ internal fun InCallScreen(
                     onStarted = { if (executor.isCurrent(stepRevision) && isOutgoing) onRingbackStarted(number) },
                 )
             }
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f)))
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.40f)))
             if (isOutgoing) RingbackBadgeCanvas(badgeRule, modifier = Modifier.fillMaxSize().padding(top = 60.dp, bottom = 100.dp), animated = true)
+            val topButtonOffset = if (dialpadOpen) 0 else minOf(
+                0, activeRule.buttons.minOfOrNull { it.visualStyle.offsetYdp } ?: 0,
+            )
+            RingbackControlsScrim(
+                controlsHeightPx = callControlsHeight,
+                spaceBelowControls = navigationPadding + hangupAreaHeight - topButtonOffset.dp,
+            )
         }
         Column(
             modifier = Modifier.fillMaxSize().padding(WindowInsets.statusBars.asPaddingValues())
-                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+                .padding(bottom = navigationPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
@@ -650,15 +662,20 @@ internal fun InCallScreen(
             }
 
             if (dialpadOpen) {
-                InCallDtmfPad(digits = dtmfDigits, onDigit = { dtmfDigits = (dtmfDigits + it).take(256) },
-                    toneEnabled = extras.dialpadToneEnabled, compactHeight = compactHeight)
+                InCallDtmfPad(
+                    digits = dtmfDigits,
+                    onDigit = { dtmfDigits = (dtmfDigits + it).take(256) },
+                    toneEnabled = extras.dialpadToneEnabled,
+                    compactHeight = compactHeight,
+                    modifier = measureCallControls,
+                )
             } else {
                 val buttonRows = listOf(
                     listOf(CallButtonId.RECORD, CallButtonId.HOLD, CallButtonId.ADD_CALL),
                     listOf(CallButtonId.MUTE, CallButtonId.VIDEO_CALL, CallButtonId.AI_CALL_ASSISTANT),
                     listOf(CallButtonId.SPEAKER, CallButtonId.HANGUP, CallButtonId.KEYPAD),
                 )
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                Column(modifier = measureCallControls.fillMaxWidth().padding(horizontal = 24.dp)) {
                     buttonRows.forEachIndexed { rowIndex, ids ->
                         Row(modifier = Modifier.fillMaxWidth()) {
                             ids.forEach { id ->
@@ -731,7 +748,7 @@ internal fun InCallScreen(
                 }
             }
             Spacer(
-                modifier = Modifier.fillMaxWidth().height(if (dialpadOpen) 48.dp else 84.dp)
+                modifier = Modifier.fillMaxWidth().height(hangupAreaHeight)
                     .semantics { contentDescription = "底部挂断区域" }
                     .clickable(
                         interactionSource = null,
@@ -930,10 +947,16 @@ private fun InCallAction(label: String, icon: Painter?, selected: Boolean, enabl
 private fun CallVisualStyle.textColor(fallback: Color): Color = textColorArgb?.let { Color(it.toULong()) } ?: fallback
 
 @Composable
-private fun InCallDtmfPad(digits: String, onDigit: (String) -> Unit, toneEnabled: Boolean, compactHeight: Boolean) {
+private fun InCallDtmfPad(
+    digits: String,
+    onDigit: (String) -> Unit,
+    toneEnabled: Boolean,
+    compactHeight: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val playTone = rememberDialpadTone(toneEnabled, inCall = true)
     val keys = listOf("1" to "", "2" to "ABC", "3" to "DEF", "4" to "GHI", "5" to "JKL", "6" to "MNO", "7" to "PQRS", "8" to "TUV", "9" to "WXYZ", "*" to "", "0" to "+", "#" to "")
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(digits, color = Color.White, fontSize = 40.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp), textAlign = TextAlign.Center)
         Spacer(Modifier.height(19.dp))
