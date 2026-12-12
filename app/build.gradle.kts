@@ -14,8 +14,8 @@ android {
         applicationId = "com.lastcoffee.top.oppo_call_compose"
         minSdk = 26
         targetSdk = 37
-        versionCode = 111
-        versionName = "1.11"
+        versionCode = 113
+        versionName = "1.13"
         buildConfigField("String", "UPDATE_SERVICE_BASE_URL", "\"http://www.lastcoffee.top:8082\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
