@@ -71,7 +71,7 @@ class ManualCallStore internal constructor(context: Context, private val databas
             Triple("legacy_powered_off", "旧版关机", R.raw.legacy_power_off),
             Triple("legacy_hangup", "旧版挂断音", R.raw.telephone_hang_up_call),
         ).map { (key, title, resource) ->
-            val extension = if (key in setOf("voicemail", "unreachable", "legacy_busy")) "m4a" else "mp3"
+            val extension = if (key in setOf("unreachable", "legacy_busy")) "m4a" else "mp3"
             val file = File(directory, "$key.$extension")
             if (!file.isFile || file.length() == 0L) {
                 appContext.resources.openRawResource(resource).use { input ->

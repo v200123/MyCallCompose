@@ -117,8 +117,8 @@ internal fun CallStatusRule.statusDisplay(hasConnected: Boolean): CallStatusDisp
         CallStatusDisplayMode.DEFAULT -> {
             val defaultText = when {
                 customText != null -> customText
-                hasConnected && (stage == CallStage.DISCONNECTING || stage == CallStage.DISCONNECTED) -> "通话结束"
-                (stage == CallStage.ACTIVE || stage == CallStage.VOICEMAIL) && name == "通话中" -> null
+                stage == CallStage.DISCONNECTING || stage == CallStage.DISCONNECTED -> "通话结束"
+                stage == CallStage.ACTIVE && name == "通话中" -> null
                 else -> text
             }
             CallStatusDisplay(defaultText, hasConnected)
@@ -144,6 +144,7 @@ fun CallFlowConfiguration.withRequiredCallStatuses(previous: CallFlowConfigurati
 /** The application owns entry, stage order, and button transitions. */
 fun CallFlowConfiguration.withProgrammedCallFlow(): CallFlowConfiguration {
     val defaultStages = defaultCallStatuses().associate { it.id to it.stage }
+    val greetingButtons = defaultButtons(CallStage.VOICEMAIL).associateBy { it.id }
     fun fixed(statuses: List<CallStatusRule>): List<CallStatusRule> = statuses.map { status ->
         val stage = defaultStages[status.id] ?: status.stage
         val nextId = when (stage) {
@@ -156,14 +157,16 @@ fun CallFlowConfiguration.withProgrammedCallFlow(): CallFlowConfiguration {
             CallStage.DISCONNECTING -> "disconnected"
             CallStage.DISCONNECTED -> null
         }
+        val voicemail = stage == CallStage.VOICEMAIL
         status.copy(
             name = if (status.id == REMOTE_HANGUP_STATUS_ID) defaultRemoteHangupRule.name else status.name,
             stage = stage,
             timeoutTargetId = nextId,
+            durationSeconds = if (voicemail) 0 else status.durationSeconds,
+            audioPlayCount = if (voicemail) 1 else status.audioPlayCount,
+            waitBeforePromptSeconds = if (voicemail) null else status.waitBeforePromptSeconds,
             buttons = status.buttons.map { button ->
-                val enabled = if (stage == CallStage.VOICEMAIL && status.stage != stage) {
-                    defaultButtons(stage).first { it.id == button.id }.enabled
-                } else button.enabled
+                val enabled = button.enabled && (!voicemail || greetingButtons.getValue(button.id).enabled)
                 button.copy(targetStatusId = null, enabled = enabled)
             },
         )
@@ -228,7 +231,7 @@ data class CallSessionSetup(
 )
 
 fun defaultButtons(stage: CallStage): List<CallButtonRule> {
-    val active = stage == CallStage.ACTIVE || stage == CallStage.HOLD || stage == CallStage.VOICEMAIL
+    val active = stage == CallStage.ACTIVE || stage == CallStage.HOLD
     return CallButtonId.entries.map { id ->
         CallButtonRule(id = id, visible = true, enabled = when (id) {
             CallButtonId.MUTE -> active

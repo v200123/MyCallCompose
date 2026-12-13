@@ -15,19 +15,25 @@ internal class CallRuleExecutor(
     startedAt: Long,
     promptStatusId: String? = null,
     private val promptWaitSeconds: Int? = null,
-    private val promptRinging: PromptRinging? = null,
+    promptRinging: PromptRinging? = null,
     waitingMediaMode: CallAudioMode? = null,
 ) {
-    data class Step(val rule: CallStatusRule, val revision: Long, val requestedPromptId: String? = null)
+    data class Step(
+        val rule: CallStatusRule,
+        val revision: Long,
+        val requestedPromptId: String? = null,
+        val voicemailConnectAtMillis: Long? = null,
+    )
 
     private val configuredStatuses = configuration.statuses.ifEmpty { defaultCallStatuses() }
     private val poolPrompt = configuredStatuses.firstOrNull { it.id == promptStatusId && it.stage.isPrompt }
     private val waitingRule = configuredStatuses.firstOrNull { it.stage == CallStage.WAITING }
-    val statuses = configuredStatuses.map { rule ->
-        rule.withWaitingPlayback(waitingMediaMode, promptRinging.takeIf {
-            poolPrompt != null && poolPrompt.waitBeforePromptSeconds == null
-        })
+    private val ringing = when {
+        poolPrompt?.stage == CallStage.VOICEMAIL -> voicemailRinging
+        poolPrompt != null && poolPrompt.waitBeforePromptSeconds == null -> promptRinging
+        else -> null
     }
+    val statuses = configuredStatuses.map { rule -> rule.withWaitingPlayback(waitingMediaMode, ringing) }
     private val rules = statuses.associateBy { it.id }
     private val selectedPrompt: CallStatusRule? get() = step.requestedPromptId?.let(rules::get) ?: poolPrompt
     val timing = CallSessionTiming(startedAt)
@@ -85,8 +91,9 @@ internal class CallRuleExecutor(
     private fun nextRule(): CallStatusRule? {
         val prompt = selectedPrompt
         if (step.rule.stage == CallStage.DIALING && prompt != null) {
+            if (prompt.stage == CallStage.VOICEMAIL) return waitingRule?.let { rules[it.id] } ?: prompt
             if (prompt.waitBeforePromptSeconds != null) return waitingRule ?: prompt
-            if (promptRinging?.skipWaiting == true) return prompt
+            if (ringing?.skipWaiting == true) return prompt
         }
         if (step.rule.stage == CallStage.WAITING && prompt != null) return prompt
         val configured = step.rule.timeoutTargetId?.let(rules::get)
@@ -100,6 +107,9 @@ internal class CallRuleExecutor(
     /** A zero duration means no timer, except terminal cleanup which always completes. */
     fun remainingMillis(now: Long): Long? {
         val rule = step.rule
+        if (rule.stage == CallStage.VOICEMAIL) {
+            return step.voicemailConnectAtMillis?.let { (it - now).coerceAtLeast(0L) }
+        }
         val terminal = rule.stage in setOf(CallStage.DISCONNECTING, CallStage.DISCONNECTED)
         val duration = durationFor(rule)
         if (!terminal && (duration <= 0 || nextRule() == null)) return null
@@ -109,6 +119,7 @@ internal class CallRuleExecutor(
     private fun durationFor(rule: CallStatusRule): Int {
         if (rule.stage == CallStage.WAITING) {
             val prompt = selectedPrompt
+            if (prompt?.stage == CallStage.VOICEMAIL) return voicemailRinging.durationSeconds
             prompt?.waitBeforePromptSeconds?.let { return it }
             if (rule.id == "waiting" && rule.useDefaultPromptWait && prompt != null) {
                 return promptWaitSeconds ?: rule.durationSeconds
@@ -125,7 +136,14 @@ internal class CallRuleExecutor(
 
     /** Audio may advance an untimed step, but never override an explicit timed rule. */
     fun audioFinished(revision: Long, now: Long): Boolean {
-        if (!isCurrent(revision) || durationFor(step.rule) > 0) return false
+        if (!isCurrent(revision)) return false
+        if (step.rule.stage == CallStage.VOICEMAIL) {
+            // The bundled recording ends at the beep. Keep this second unconnected and cancellable.
+            if (step.voicemailConnectAtMillis != null) return false
+            step = step.copy(voicemailConnectAtMillis = now + 1_000L)
+            return true
+        }
+        if (durationFor(step.rule) > 0) return false
         if (step.rule.stage == CallStage.ACTIVE || step.rule.stage == CallStage.HOLD) return false
         return enterNext(now)
     }

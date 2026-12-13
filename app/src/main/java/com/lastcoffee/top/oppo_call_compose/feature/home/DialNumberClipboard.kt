@@ -10,6 +10,18 @@ import androidx.compose.runtime.setValue
 
 internal data class ClipboardDialNumber(val number: String, val copiedAt: Long)
 
+// Lives above the dialpad so a call can remove and recreate the home screen.
+internal class DialClipboardState {
+    var dialedClip by mutableStateOf<ClipboardDialNumber?>(null)
+        private set
+
+    fun onDial(number: String, clip: ClipboardDialNumber?) {
+        if (clip != null && clip.number == qualifiedClipboardDialNumber(number)) {
+            dialedClip = clip
+        }
+    }
+}
+
 @Composable
 internal fun rememberClipboardDialNumber(clipboard: ClipboardManager?, enabled: Boolean): ClipboardDialNumber? {
     if (!enabled || clipboard == null) return null

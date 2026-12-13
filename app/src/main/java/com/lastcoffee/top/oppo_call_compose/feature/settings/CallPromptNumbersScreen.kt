@@ -35,7 +35,11 @@ import com.lastcoffee.top.oppo_call_compose.data.CallPromptType
 import com.lastcoffee.top.oppo_call_compose.data.PhoneExtras
 import com.lastcoffee.top.oppo_call_compose.data.PhoneExtrasStore
 import com.lastcoffee.top.oppo_call_compose.data.normalizePhoneNumber
+import com.lastcoffee.top.oppo_call_compose.feature.call.voicemailRinging
 import com.lastcoffee.top.oppo_call_compose.model.CallFlowConfiguration
+
+internal val voicemailPlaybackHint =
+    "彩铃、音乐或普通回铃音响 ${voicemailRinging.durationSeconds} 秒，再播放一次留言提示。滴声结束 1 秒后接通并开始计时。"
 
 @Composable
 fun CallPromptNumbersScreen(
@@ -60,7 +64,7 @@ fun CallPromptNumbersScreen(
         } else when (type) {
             CallPromptType.NO_ANSWER -> "彩铃默认播完一遍，可在等待接听规则中设置播放次数。音乐播完一遍，普通铃声响 15 声，随后播放无人接听提示。"
             CallPromptType.BUSY -> "彩铃默认播 4 秒，可在等待接听规则中设置播放次数。音乐播 4 秒，普通铃声响 4 声，随后播放忙线提示。"
-            CallPromptType.VOICEMAIL -> "接通后播放留言引导，随后进入留言中，持续计时直到挂断。"
+            CallPromptType.VOICEMAIL -> voicemailPlaybackHint
             else -> "拨号后直接播放对应提示音。"
         }
         Text(playbackHint, color = Color.Gray, modifier = Modifier.padding(16.dp))

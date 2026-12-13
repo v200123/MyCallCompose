@@ -111,8 +111,9 @@ data class PhoneExtras(
 
     fun avatarPhotoFor(number: String): String? = avatarPhotos[normalizePhoneNumber(number)]
 
+    // Auto hang-up rules are standalone and should not create number pool entries.
     fun configuredNumbers(): Set<String> = locations.keys + ringbackBindings.keys + noRingbackNumbers +
-        autoHangUpRules.keys + promptNumbers.keys + statusBindings.keys + screenVariants.keys + avatarPhotos.keys
+        promptNumbers.keys + statusBindings.keys + screenVariants.keys + avatarPhotos.keys
 }
 
 fun normalizePhoneNumber(number: String): String = number.filter(Char::isDigit)
@@ -163,6 +164,7 @@ class PhoneExtrasStore(context: Context) {
 
     fun saveAutoHangUpRule(number: String, delaySeconds: Int, oldNumber: String? = null) = update { state ->
         val normalized = normalizePhoneNumber(number)
+        if (normalized.length !in 3..20) return@update state
         val previous = oldNumber?.let(::normalizePhoneNumber)
         state.copy(autoHangUpRules = state.autoHangUpRules
             .let { if (previous != null) it - previous else it }
@@ -285,7 +287,7 @@ class PhoneExtrasStore(context: Context) {
             objectValue.keys().forEach { rawNumber ->
                 val number = normalizePhoneNumber(rawNumber)
                 val seconds = objectValue.optInt(rawNumber)
-                if (number.matches(Regex("^1[3-9]\\d{9}$")) && seconds in 1..3600) autoHangUpRules[number] = seconds
+                if (number.length in 3..20 && seconds in 1..3600) autoHangUpRules[number] = seconds
             }
         }
         val promptNumbers = mutableMapOf<String, CallPromptType>()

@@ -1,7 +1,17 @@
 package com.lastcoffee.top.oppo_call_compose.ui.common
 
+import android.graphics.Bitmap
+import android.graphics.BlendMode
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.Build
+import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,10 +28,60 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+private data class VideoRimSize(val diameterPx: Int, val strokePx: Float)
+private data class VideoButtonLight(val rim: ImageBitmap, val pressed: ImageBitmap)
+
+// The action buttons and keypad share a static circular rim. Render the shadow on
+// software canvas once per size so it is independent of the video frame rate.
+private object VideoButtonLights : LruCache<VideoRimSize, VideoButtonLight>(2) {
+    override fun create(key: VideoRimSize): VideoButtonLight {
+        val diameter = key.diameterPx
+        val bitmap = Bitmap.createBitmap(diameter, diameter, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val radius = diameter / 2f
+        val circle = Path().apply { addCircle(radius, radius, radius, Path.Direction.CW) }
+        val paint = Paint().apply {
+            style = Paint.Style.STROKE
+            color = android.graphics.Color.TRANSPARENT
+        }
+
+        // OPPO uses pixel units for both shadows and dp only for the fine outline.
+        paint.strokeWidth = 12f
+        paint.setShadowLayer(8f, 0f, 2f, 0x33FFFFFF)
+        canvas.drawPath(circle, paint)
+        paint.strokeWidth = 20f
+        paint.setShadowLayer(32f, 0f, 8f, 0x5CFFFFFF)
+        canvas.drawPath(circle, paint)
+        paint.clearShadowLayer()
+        paint.isAntiAlias = true
+        paint.strokeWidth = key.strokePx
+        paint.color = 0x28FFFFFF
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) paint.blendMode = BlendMode.SOFT_LIGHT
+        canvas.drawPath(circle, paint)
+
+        val pressed = Bitmap.createBitmap(diameter, diameter, Bitmap.Config.ARGB_8888)
+        val pressedCanvas = Canvas(pressed)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) paint.blendMode = BlendMode.LIGHTEN
+        paint.style = Paint.Style.FILL
+        paint.alpha = 255
+        paint.shader = RadialGradient(
+            radius, radius, radius, 0x00FFFFFF, 0xCCFFFFFF.toInt(), Shader.TileMode.CLAMP,
+        )
+        pressedCanvas.drawPath(circle, paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.color = 0xE5FFFFFF.toInt()
+        pressedCanvas.drawPath(circle, paint)
+        return VideoButtonLight(bitmap.asImageBitmap(), pressed.asImageBitmap())
+    }
+}
 
 @Composable
 internal fun InCallButtonSurface(
@@ -30,21 +90,27 @@ internal fun InCallButtonSurface(
     selected: Boolean = false,
     pressed: Boolean = false,
     enabled: Boolean = true,
+    overVideo: Boolean = false,
     customColor: Color? = null,
-    glowColor: Color = Color(0xFFCEE8F3),
+    glowColor: Color = if (overVideo) Color.White else Color(0xFFCEE8F3),
     content: @Composable BoxScope.() -> Unit,
 ) {
     val isSelected = enabled && selected
     val isPressed = enabled && pressed
+    val groupLight = LocalInCallLight.current
     val background by animateColorAsState(
-        targetValue = customColor ?: if (isSelected) Color.White else InCallButtonBackground,
+        targetValue = when {
+            customColor != null -> customColor
+            isSelected -> Color.White
+            else -> InCallButtonBackground
+        },
         animationSpec = tween(150),
         label = "call button selection",
     )
     val edgeLightAmount by animateFloatAsState(
         targetValue = when {
             isSelected || customColor != null -> 0f
-            enabled -> 1f
+            overVideo || enabled -> 1f
             else -> 0.6f
         },
         animationSpec = tween(150),
@@ -52,23 +118,33 @@ internal fun InCallButtonSurface(
     )
     val pressAmount by animateFloatAsState(
         targetValue = if (isPressed) 1f else 0f,
-        animationSpec = tween(if (isPressed) 70 else 180),
+        animationSpec = if (overVideo) spring(dampingRatio = 1f, stiffness = 438.65f)
+            else tween(if (isPressed) 70 else 180),
         label = "call button press",
     )
     Box(
         modifier = modifier
             .size(diameter)
+            .trackButtonPress(groupLight, isPressed, glowColor)
             .graphicsLayer {
-                val scale = 1f - 0.10f * pressAmount
+                val scale = 1f - (if (overVideo) 0.0672f else 0.10f) * pressAmount
                 scaleX = scale
                 scaleY = scale
+                // BaseShadowedImageView clips the complete shadow bitmap to the button outline.
+                if (overVideo) {
+                    shape = CircleShape
+                    clip = customColor != Color.Transparent
+                }
             }
             .drawWithCache {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val radius = size.minDimension / 2f
                 if (radius <= 0f) return@drawWithCache onDrawBehind { }
 
-                val innerLight = Brush.radialGradient(
+                val videoLight = if (overVideo && customColor == null) {
+                    VideoButtonLights.get(VideoRimSize(size.minDimension.toInt(), 1.2.dp.toPx()))
+                } else null
+                val innerLight = if (overVideo) null else Brush.radialGradient(
                     0f to Color(0x160C1B26),
                     0.62f to Color.Transparent,
                     0.88f to Color(0x1C87A8B7),
@@ -76,7 +152,7 @@ internal fun InCallButtonSurface(
                     center = center + Offset(0f, radius * 0.08f),
                     radius = radius,
                 )
-                val rim = Brush.verticalGradient(
+                val rim = if (overVideo) null else Brush.verticalGradient(
                     0f to Color(0x4BCFDFE6),
                     0.55f to Color(0x11E9F1F6),
                     1f to Color(0x349BB8C7),
@@ -84,7 +160,7 @@ internal fun InCallButtonSurface(
                 val rimWidth = 0.8.dp.toPx()
                 val haloRadius = radius + 8.dp.toPx()
                 val haloEdge = radius / haloRadius
-                val pressGlow = Brush.radialGradient(
+                val pressGlow = if (groupLight != null) null else Brush.radialGradient(
                     0f to glowColor.copy(alpha = 0f),
                     (haloEdge * 0.74f) to glowColor.copy(alpha = 0f),
                     haloEdge to glowColor.copy(alpha = 0.64f),
@@ -94,17 +170,23 @@ internal fun InCallButtonSurface(
                 )
                 onDrawBehind {
                     drawCircle(background, radius)
-                    if (edgeLightAmount > 0f) {
+                    if (videoLight != null && edgeLightAmount > 0f) {
+                        val origin = center - Offset(radius, radius)
+                        drawImage(videoLight.rim, topLeft = origin, alpha = edgeLightAmount)
+                        if (pressAmount > 0f) {
+                            drawImage(videoLight.pressed, topLeft = origin, alpha = 0.9f * pressAmount)
+                        }
+                    } else if (edgeLightAmount > 0f && innerLight != null && rim != null) {
                         drawCircle(innerLight, radius, alpha = edgeLightAmount)
                         drawCircle(rim, (radius - rimWidth / 2f).coerceAtLeast(0f),
                             alpha = edgeLightAmount, style = Stroke(rimWidth))
                     }
-                    if (pressAmount > 0f) {
+                    if (pressGlow != null && pressAmount > 0f) {
                         drawCircle(pressGlow, haloRadius, alpha = pressAmount)
                     }
                 }
             }
-            .clip(CircleShape),
+            .then(if (overVideo) Modifier else Modifier.clip(CircleShape)),
         contentAlignment = Alignment.Center,
         content = content,
     )

@@ -79,6 +79,12 @@ class CallRecordingRuntimeTest {
             assertEquals(CallAudioMode.DEFAULT_TONE, assets.getValue("builtin_waiting").mode)
             assertTrue(File(assets.getValue("builtin_waiting").filePath).isFile)
             assertTrue(File(assets.getValue("builtin_unreachable").filePath).isFile)
+            val voicemail = assets.getValue("builtin_voicemail")
+            assertEquals("audio/mpeg", voicemail.mimeType)
+            assertEquals("voicemail.mp3", File(voicemail.filePath).name)
+            context.resources.openRawResource(R.raw.default_voicemail).use { bundled ->
+                assertTrue(File(voicemail.filePath).readBytes().contentEquals(bundled.readBytes()))
+            }
             assertEquals("builtin_unreachable", store.configuration().statuses.first { it.id == "unreachable" }.mediaEntryId)
         } finally {
             database.close()

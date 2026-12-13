@@ -139,6 +139,7 @@ internal fun PhoneHomeScreen(
     dialpadToneEnabled: Boolean = false,
     dualSimDisplayEnabled: Boolean = false,
     isActive: Boolean = true,
+    dialClipboard: DialClipboardState = remember { DialClipboardState() },
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(PhoneTab.CALLS) }
     var dialPadVisible by rememberSaveable { mutableStateOf(true) }
@@ -176,6 +177,7 @@ internal fun PhoneHomeScreen(
                         locationFor = locationFor,
                         dialPadVisible = dialPadVisible,
                         isActive = isActive,
+                        dialClipboard = dialClipboard,
                         dialInput = dialInput,
                         onShowDialPad = { dialPadVisible = true },
                         onHideDialPad = {
@@ -183,10 +185,8 @@ internal fun PhoneHomeScreen(
                             dialInput = DialInput()
                         },
                         onDialInputChange = { dialInput = it },
-                        onDial = { number ->
-                            if (number.isNotBlank()) onStartCall(number, 1) else onDial(number)
-                        },
-                        onDialWithSim = onStartCall,
+                        onDial = onDial,
+                        onStartCall = onStartCall,
                         onShowDetail = onShowDetail,
                         onOpenSearch = onOpenSearch,
                         onOpenSettings = onOpenSettings,
@@ -223,12 +223,13 @@ private fun CallsScreen(
     locationFor: (String) -> String?,
     dialPadVisible: Boolean,
     isActive: Boolean,
+    dialClipboard: DialClipboardState,
     dialInput: DialInput,
     onShowDialPad: () -> Unit,
     onHideDialPad: () -> Unit,
     onDialInputChange: (DialInput) -> Unit,
     onDial: (String) -> Unit,
-    onDialWithSim: (String, Int) -> Unit,
+    onStartCall: (String, Int) -> Unit,
     onShowDetail: (CallRecord) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -248,9 +249,19 @@ private fun CallsScreen(
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val checkClipboard = isActive && dialPadVisible && !editing && windowFocused
     val clipboardNumber = rememberClipboardDialNumber(clipboard, enabled = checkClipboard)
+
+    fun dial(number: String, slot: Int = 1) {
+        if (number.isBlank()) return onDial(number)
+        dialClipboard.onDial(number, clipboardNumber)
+        onDialInputChange(DialInput())
+        onStartCall(number, slot)
+    }
+
     // Dismissing or pasting hides the suggestion for the current visit to the dialpad.
     var handledClipboardNumber by remember(checkClipboard, clipboard) { mutableStateOf<ClipboardDialNumber?>(null) }
-    val pasteSuggestion: (@Composable () -> Unit)? = if (clipboardNumber != null && clipboardNumber != handledClipboardNumber) {
+    val pasteSuggestion: (@Composable () -> Unit)? = if (
+        clipboardNumber != null && clipboardNumber != handledClipboardNumber && clipboardNumber != dialClipboard.dialedClip
+    ) {
         {
             DialNumberPasteSuggestion(
                 number = clipboardNumber.number,
@@ -334,7 +345,7 @@ private fun CallsScreen(
             }
             if (dialedNumber.isNotBlank()) {
                 DialSearchResults(input = dialInput, records = records, allContacts = contacts,
-                    onInfo = onShowDetail, onDial = onDial, locationFor = locationFor,
+                    onInfo = onShowDetail, onDial = { dial(it) }, locationFor = locationFor,
                     onInputChange = onDialInputChange,
                     pasteSuggestion = pasteSuggestion,
                     onCreateContact = onCreateContact, onSaveExisting = onSaveExisting)
@@ -345,7 +356,7 @@ private fun CallsScreen(
                     locationFor = locationFor,
                     state = listState,
                     onInfo = onShowDetail,
-                    onCall = { onDial(it.homeNumber()) },
+                    onCall = { dial(it.homeNumber()) },
                     editing = editing,
                     selectedKeys = selectedKeys,
                     onSelect = { group -> selectedKeys = if (group.key in selectedKeys) selectedKeys - group.key else selectedKeys + group.key },
@@ -374,7 +385,7 @@ private fun CallsScreen(
                 onNumberChange = { onDialInputChange(DialInput(it)) },
                 input = dialInput,
                 onInputChange = onDialInputChange,
-                onDial = { slot -> if (dialedNumber.isNotBlank()) onDialWithSim(dialedNumber, slot) else onDial(dialedNumber) },
+                onDial = { slot -> dial(dialedNumber, slot) },
                 onDismiss = onHideDialPad,
                 simLabels = simLabels,
                 dialpadToneEnabled = dialpadToneEnabled,

@@ -2,6 +2,7 @@ package com.lastcoffee.top.oppo_call_compose.feature.call
 
 import com.lastcoffee.top.oppo_call_compose.data.CallPromptType
 import com.lastcoffee.top.oppo_call_compose.model.CallAudioMode
+import com.lastcoffee.top.oppo_call_compose.model.CallButtonId
 import com.lastcoffee.top.oppo_call_compose.model.CallFlowConfiguration
 import com.lastcoffee.top.oppo_call_compose.model.withProgrammedCallFlow
 import org.junit.Assert.*
@@ -125,17 +126,46 @@ class PromptRingingTest {
         }
     }
 
-    @Test fun voicemailConnectsDuringTheGreetingAndStaysConnectedForTheMessage() {
-        val call = runner(CallPromptType.VOICEMAIL, CallAudioMode.MUSIC)
-        assertTrue(call.advanceIfDue(0, 2_000))
-        assertEquals("voicemail", call.step.rule.id)
-        assertEquals(2_000L, call.timing.connectedAtElapsedMillis)
-        assertTrue(call.audioFinished(1, 10_000))
-        assertEquals("voicemail_recording", call.step.rule.id)
-        assertFalse(call.audioFinished(2, 15_000))
-        assertEquals(13, call.timing.elapsedSeconds(15_000))
-        assertTrue(call.hangup(15_000, fromRemote = true))
-        assertEquals(13, call.timing.durationSeconds(99_000))
-        assertFalse(call.audioFinished(1, 99_000))
+    @Test fun voicemailRingsForThirtySecondsThenConnectsOneSecondAfterTheBeep() {
+        for (mode in CallAudioMode.entries.filter { it.isCallMode }) {
+            val call = runner(CallPromptType.VOICEMAIL, mode, playCount = 2, waitBeforePromptSeconds = 6)
+            assertTrue(call.advanceIfDue(0, 2_000))
+            assertEquals("waiting", call.step.rule.id)
+            assertEquals(0, call.step.rule.audioPlayCount)
+            assertFalse(call.audioFinished(1, 6_000))
+            assertFalse(call.advanceIfDue(1, 31_999))
+            assertTrue(call.advanceIfDue(1, 32_000))
+            assertEquals("voicemail", call.step.rule.id)
+            assertEquals(1, call.step.rule.audioPlayCount)
+            assertFalse(call.step.rule.buttons.first { it.id == CallButtonId.HOLD }.enabled)
+            assertNull(call.remainingMillis(40_000))
+            assertNull(call.timing.connectedAtElapsedMillis)
+            assertTrue(call.audioFinished(2, 41_048))
+            assertFalse(call.audioFinished(2, 41_500))
+            assertFalse(call.advanceIfDue(2, 42_047))
+            assertNull(call.timing.connectedAtElapsedMillis)
+            assertTrue(call.advanceIfDue(2, 42_048))
+            assertEquals("voicemail_recording", call.step.rule.id)
+            assertEquals(42_048L, call.timing.connectedAtElapsedMillis)
+            assertEquals(0, call.timing.elapsedSeconds(42_048))
+            assertFalse(call.audioFinished(3, 43_000))
+            assertTrue(call.hangup(45_050, fromRemote = true))
+            assertEquals(3, call.timing.durationSeconds(99_000))
+        }
+    }
+
+    @Test fun hangingUpDuringGreetingOrAfterBeepDoesNotSaveConnectedTimeOrResume() {
+        for (afterBeep in listOf(false, true)) {
+            val call = runner(CallPromptType.VOICEMAIL, CallAudioMode.DEFAULT_TONE)
+            assertTrue(call.advanceIfDue(0, 2_000))
+            assertTrue(call.advanceIfDue(1, 32_000))
+            if (afterBeep) assertTrue(call.audioFinished(2, 41_048))
+            assertTrue(call.hangup(41_500))
+            assertFalse(call.audioFinished(2, 41_550))
+            assertFalse(call.advanceIfDue(2, 42_048))
+            assertNull(call.timing.connectedAtElapsedMillis)
+            assertEquals(0, call.timing.durationSeconds(45_000))
+            assertEquals("disconnecting", call.step.rule.id)
+        }
     }
 }

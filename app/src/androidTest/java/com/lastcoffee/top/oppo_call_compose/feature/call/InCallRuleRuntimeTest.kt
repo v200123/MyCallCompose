@@ -2,7 +2,10 @@ package com.lastcoffee.top.oppo_call_compose.feature.call
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,6 +19,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lastcoffee.top.oppo_call_compose.model.CallAudioMode
 import com.lastcoffee.top.oppo_call_compose.model.CallMediaEntry
+import com.lastcoffee.top.oppo_call_compose.data.BadgeAsset
+import com.lastcoffee.top.oppo_call_compose.data.BadgeSettings
 import com.lastcoffee.top.oppo_call_compose.data.CallPromptType
 import com.lastcoffee.top.oppo_call_compose.data.PhoneExtras
 import com.lastcoffee.top.oppo_call_compose.R
@@ -29,6 +34,7 @@ import com.lastcoffee.top.oppo_call_compose.model.ManualCall
 import com.lastcoffee.top.oppo_call_compose.model.defaultCallStatuses
 import com.lastcoffee.top.oppo_call_compose.ui.theme.OPPO_Call_ComposeTheme
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
@@ -57,8 +63,8 @@ class InCallRuleRuntimeTest {
         }
     }
 
-    private fun waitForText(text: String) {
-        compose.waitUntil(20_000) {
+    private fun waitForText(text: String, timeoutMillis: Long = 20_000) {
+        compose.waitUntil(timeoutMillis) {
             compose.onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText(text).assertIsDisplayed()
@@ -72,6 +78,67 @@ class InCallRuleRuntimeTest {
         val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
+    }
+
+    @Test fun ringbackUsesSystemDisabledIconAlphaAndKeepsBadgesClearOfButtons() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val clip = File.createTempFile("contrast-", ".mp4", instrumentation.targetContext.cacheDir)
+        try {
+            instrumentation.context.assets.open("ringback-loop.mp4").use { input ->
+                clip.outputStream().use(input::copyTo)
+            }
+            val started = AtomicBoolean()
+            val media = CallMediaEntry("video", CallAudioMode.RINGBACK, "测试彩铃", clip.path, "video/mp4")
+            val preset = BadgeSettings().rules.first { rule ->
+                rule.placements.map { it.asset }.containsAll(listOf(BadgeAsset.TWO, BadgeAsset.THREE))
+            }
+            compose.setContent {
+                OPPO_Call_ComposeTheme {
+                    InCallScreen(
+                        number = "13700000008", mode = CallAudioMode.RINGBACK,
+                        initialStatusId = "waiting", configuration = CallFlowConfiguration(),
+                        mediaEntries = listOf(media), badgeRule = preset,
+                        onRingbackStarted = { started.set(true) }, onCallFinished = {},
+                    )
+                }
+            }
+            compose.waitUntil(10_000) { started.get() }
+            compose.onNodeWithContentDescription("保持").assertIsNotEnabled()
+            fun bounds(description: String) = compose.onNodeWithContentDescription(
+                description, useUnmergedTree = true,
+            ).fetchSemanticsNode().boundsInRoot
+            assertTrue(bounds(BadgeAsset.TWO.title).right < bounds("录音").left)
+            assertTrue(bounds(BadgeAsset.THREE.title).top > bounds("拨号盘").bottom)
+
+            // A Compose-only capture omits VideoView's separate surface. Sample the
+            // composited screen once the solid blue fixture has produced a frame.
+            val hold = compose.onNodeWithContentDescription("保持", useUnmergedTree = true)
+                .fetchSemanticsNode()
+            val origin = compose.runOnIdle { hold.layoutInfo.coordinates.localToScreen(Offset.Zero) }
+            val unit = hold.size.width / 36f
+            compose.waitUntil(3_000) {
+                val frame = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+                try {
+                    fun sample(x: Int, y: Int = 18) = Color(frame.getPixel(
+                        (origin.x + x * unit).toInt(), (origin.y + y * unit).toInt(),
+                    ))
+                    // Inside the 66 dp square but outside its 33 dp radius.
+                    val outside = sample(43, 43)
+                    if (outside.blue < 0.1f) return@waitUntil false
+                    assertEquals("Single 40% mask", 0.60f, outside.blue, 0.035f)
+                    assertEquals("Shadow clipped to circle", 0f, outside.red, 0.025f)
+                    val gap = sample(18).red
+                    val bar = (sample(11).red + sample(25).red) / 2f
+                    assertEquals("Translucent gray circle", 0.16f * 0.60f, gap, 0.035f)
+                    assertEquals("Disabled white icon", 0.20f, (bar - gap) / (1f - gap), 0.03f)
+                    true
+                } finally {
+                    frame.recycle()
+                }
+            }
+        } finally {
+            clip.delete()
+        }
     }
 
     @Test fun customStatusTextAndTimerAreRenderedAndCanChangeAtHangup() {
@@ -184,38 +251,77 @@ class InCallRuleRuntimeTest {
         assertEquals(1, completions.get())
     }
 
-    @Test fun voicemailGreetingConnectsAndContinuesIntoTheMessage() {
+    @Test fun voicemailOnlyConnectsAfterThirtySecondsOfRingingAndTheBundledGreeting() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val greeting = File(context.cacheDir, "voicemail-preview-greeting.mp3")
-        context.resources.openRawResource(R.raw.audio_call).use { input -> greeting.outputStream().use(input::copyTo) }
-        val configuration = CallFlowConfiguration().withProgrammedCallFlow().let { defaults ->
-            defaults.copy(statuses = defaults.statuses.map { status ->
-                when (status.id) {
-                    "dialing" -> status.copy(durationSeconds = 1)
-                    "voicemail" -> status.copy(mediaEntryId = "test-greeting")
-                    else -> status
-                }
-            })
+        fun media(id: String, mode: CallAudioMode, raw: Int): CallMediaEntry {
+            val file = File(context.cacheDir, "$id.mp3")
+            context.resources.openRawResource(raw).use { input -> file.outputStream().use(input::copyTo) }
+            return CallMediaEntry(id, mode, id, file.absolutePath, "audio/mpeg")
         }
+        val entries = listOf(
+            media("builtin_waiting", CallAudioMode.DEFAULT_TONE, R.raw.audio_call),
+            media("builtin_voicemail", CallAudioMode.STATUS_SOUND, R.raw.default_voicemail),
+        )
+        val number = "13700000006"
+        val configuration = CallFlowConfiguration().withProgrammedCallFlow()
         compose.setContent {
             OPPO_Call_ComposeTheme {
                 InCallScreen(
-                    number = "13700000006", mode = CallAudioMode.DEFAULT_TONE,
-                    initialStatusId = "dialing", configuration = configuration,
-                    mediaEntries = listOf(CallMediaEntry("test-greeting", CallAudioMode.STATUS_SOUND, "留言引导", greeting.absolutePath, "audio/mpeg")),
-                    extras = PhoneExtras(promptNumbers = mapOf("13700000006" to CallPromptType.VOICEMAIL)),
+                    number = number, mode = CallAudioMode.DEFAULT_TONE,
+                    initialStatusId = "dialing", configuration = configuration, mediaEntries = entries,
+                    extras = PhoneExtras(
+                        promptNumbers = mapOf(number to CallPromptType.VOICEMAIL),
+                        autoHangUpRules = mapOf(number to 3),
+                    ),
                     onCallFinished = { finished.set(it); completions.incrementAndGet() },
                 )
             }
         }
-        waitForText("语音留言")
-        compose.onNodeWithText("等待接听").assertDoesNotExist()
+        waitForText("等待接听")
+        val waiting = SystemClock.elapsedRealtime()
+        waitForText("语音留言", timeoutMillis = 36_000)
+        val greeting = SystemClock.elapsedRealtime()
+        assertTrue("Ringing took ${greeting - waiting}ms", greeting - waiting in 29_000L..34_000L)
+        compose.onNode(hasText("00:", substring = true)).assertDoesNotExist()
+        compose.onNodeWithContentDescription("保持").assertIsNotEnabled()
         waitForText("留言中")
+        val playback = SystemClock.elapsedRealtime() - greeting
+        assertTrue("Greeting plus delay took ${playback}ms", playback in 9_600L..12_500L)
+        compose.onNodeWithText("00:00").assertIsDisplayed()
         screenshot("voicemail-connected")
-        compose.onNodeWithContentDescription("底部挂断区域").performTouchInput { click() }
+        waitForText("通话结束")
+        compose.onNodeWithContentDescription("挂断").assertDoesNotExist()
+        compose.onNodeWithContentDescription("底部挂断区域").assertDoesNotExist()
         compose.waitUntil(5_000) { finished.get() != null }
         assertTrue(finished.get()!!.wasConnected)
-        assertTrue(finished.get()!!.durationSeconds >= 2)
+        assertEquals(3, finished.get()!!.durationSeconds)
+        assertEquals(1, completions.get())
+    }
+
+    @Test fun unansweredHangupKeepsTheCallerAndRemovesAllControls() {
+        val configuration = CallFlowConfiguration()
+        compose.setContent {
+            OPPO_Call_ComposeTheme {
+                InCallScreen(
+                    number = "10086", mode = CallAudioMode.DEFAULT_TONE, initialStatusId = "waiting",
+                    configuration = configuration, mediaEntries = emptyList(),
+                    onCallFinished = { finished.set(it); completions.incrementAndGet() },
+                )
+            }
+        }
+        waitForText("等待接听")
+        val before = compose.onNodeWithText("中国移动").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithContentDescription("挂断").performClick()
+        waitForText("通话结束")
+        assertEquals(before, compose.onNodeWithText("中国移动").fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithContentDescription("联系人头像").assertIsDisplayed()
+        compose.onNodeWithText("10086 服务号码").assertIsDisplayed()
+        compose.onNode(hasText("00:", substring = true)).assertDoesNotExist()
+        compose.onNodeWithContentDescription("挂断").assertDoesNotExist()
+        compose.onNodeWithContentDescription("底部挂断区域").assertDoesNotExist()
+        compose.waitUntil(5_000) { finished.get() != null }
+        assertFalse(finished.get()!!.wasConnected)
+        assertEquals(0, finished.get()!!.durationSeconds)
         assertEquals(1, completions.get())
     }
 

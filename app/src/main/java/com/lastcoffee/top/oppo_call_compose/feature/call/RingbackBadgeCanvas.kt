@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,10 +31,38 @@ import com.lastcoffee.top.oppo_call_compose.data.BadgeAsset
 import com.lastcoffee.top.oppo_call_compose.data.BadgeAnimationType
 import com.lastcoffee.top.oppo_call_compose.data.BadgePlacement
 import com.lastcoffee.top.oppo_call_compose.data.BadgeRule
+import com.lastcoffee.top.oppo_call_compose.data.BadgeSettings
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+@Composable
+internal fun InCallRingbackBadges(rule: BadgeRule, compactHeader: Boolean) {
+    // Only anchor untouched presets to the screen edges. Edited layouts use the editor's coordinates.
+    val edgeRule = remember(rule, compactHeader) {
+        if (!rule.isPreset || BadgeSettings().rules.none { it.id == rule.id && it.placements == rule.placements }) {
+            return@remember null
+        }
+        rule.copy(placements = rule.placements.map { placement ->
+            when (placement.asset) {
+                BadgeAsset.TWO -> placement.copy(xPercent = 0f)
+                BadgeAsset.THREE -> placement.copy(xPercent = 1f, yPercent = 1f)
+                BadgeAsset.ONE, BadgeAsset.FOUR -> if (compactHeader) {
+                    placement.copy(xPercent = 0f, yPercent = 1f)
+                } else placement.copy(yPercent = 0f)
+                BadgeAsset.FIVE -> placement
+            }
+        })
+    }
+    val canvas = Modifier.fillMaxSize()
+    RingbackBadgeCanvas(
+        rule = edgeRule ?: rule,
+        modifier = if (edgeRule != null) canvas.systemBarsPadding().padding(8.dp)
+            else canvas.padding(top = 60.dp, bottom = 100.dp),
+        animated = true,
+    )
+}
 
 /** The same normalized canvas is used by the editor and during video playback. */
 @Composable

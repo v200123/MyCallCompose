@@ -35,6 +35,7 @@ import com.lastcoffee.top.oppo_call_compose.feature.call.CallRecordingScreen
 import com.lastcoffee.top.oppo_call_compose.feature.call.openRecordingFile
 import com.lastcoffee.top.oppo_call_compose.feature.call.InCallScreen
 import com.lastcoffee.top.oppo_call_compose.feature.contacts.ContactsScreen
+import com.lastcoffee.top.oppo_call_compose.feature.home.DialClipboardState
 import com.lastcoffee.top.oppo_call_compose.feature.home.PhoneHomeScreen
 import com.lastcoffee.top.oppo_call_compose.feature.settings.AddCallRecordScreen
 import com.lastcoffee.top.oppo_call_compose.feature.settings.CallMediaFiles
@@ -103,6 +104,7 @@ fun OppoPhoneApp(onDial: (String) -> Unit = {}, onCheckForUpdate: () -> Unit = {
     val mediaEntries by manualCallStore.mediaEntries.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     val backStack = remember { mutableStateListOf<Any>(HomeRoute) }
+    val dialClipboard = remember { DialClipboardState() }
     LaunchedEffect(manualCallStore) { manualCallStore.importLegacyRecords(); manualCallStore.configuration() }
     LaunchedEffect(extras, manualCallStore) { manualCallStore.ensureConfiguredNumbers(extras.configuredNumbers()) }
     val startSimulatedCall: (String, Int) -> Unit = { number, simSlot ->
@@ -163,6 +165,7 @@ fun OppoPhoneApp(onDial: (String) -> Unit = {}, onCheckForUpdate: () -> Unit = {
             entryProvider = entryProvider {
                 entry<HomeRoute> {
                     PhoneHomeScreen(
+                        dialClipboard = dialClipboard,
                         records = records,
                         locationFor = locationFor,
                         onLookupLocation = { number -> scope.launch { attributionStore.request(number, extras) } },
@@ -225,8 +228,7 @@ fun OppoPhoneApp(onDial: (String) -> Unit = {}, onCheckForUpdate: () -> Unit = {
                     )
                 }
                 entry<AutoHangUpRoute> {
-                    AutoHangUpScreen(extras, extrasStore, numberPools,
-                        onOpenPools = { backStack.add(NumberPoolsRoute) }, onBack = { backStack.removeLastOrNull() })
+                    AutoHangUpScreen(extras, extrasStore, onBack = { backStack.removeLastOrNull() })
                 }
                 entry<CallPromptNumbersRoute> { route ->
                     CallPromptNumbersScreen(route.type, extras, extrasStore, callConfiguration,

@@ -204,6 +204,7 @@ fun CallRulesScreen(
                                 val remoteHangup = status.id == REMOTE_HANGUP_STATUS_ID
                                 Text(status.settingsTitle, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                                 val durationLabel = when {
+                                    status.stage == CallStage.VOICEMAIL -> "滴声结束 1 秒后接通"
                                     status.durationSeconds > 0 -> "${status.durationSeconds} 秒"
                                     status.stage == CallStage.DISCONNECTING || status.stage == CallStage.DISCONNECTED -> "立即完成"
                                     else -> "不限时"
@@ -341,8 +342,9 @@ private fun StatusEditorDialog(
     val busy = saving || importing
     val durationSeconds = duration.toIntOrNull()?.takeIf { it in 0..MAX_STATUS_DURATION_SECONDS }
     val promptWaitSeconds = promptWaitInput.toIntOrNull()?.takeIf { it in 1..MAX_STATUS_DURATION_SECONDS }
-    val needsPromptWait = initial.stage.isPrompt && waitBeforePrompt
-    val playCount = if (playSoundOnce || !repeatAudio) 1 else audioPlayCount.toIntOrNull()
+    val voicemail = initial.stage == CallStage.VOICEMAIL
+    val needsPromptWait = initial.stage == CallStage.OUTCOME && waitBeforePrompt
+    val playCount = if (voicemail || playSoundOnce || !repeatAudio) 1 else audioPlayCount.toIntOrNull()
     val draft = if (durationSeconds != null && playCount != null && (!needsPromptWait || promptWaitSeconds != null)) {
         initial.copy(
             name = if (canEditName) name.ifBlank { "未命名状态" } else initial.name,
@@ -400,7 +402,9 @@ private fun StatusEditorDialog(
                             fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
                     }
                 }
-                item {
+                if (voicemail) item {
+                    Text(voicemailPlaybackHint, color = Color(0xFF707782))
+                } else item {
                     OutlinedTextField(
                         duration, {
                             val updated = it.filter(Char::isDigit).take(5)
@@ -414,7 +418,7 @@ private fun StatusEditorDialog(
                         enabled = !busy,
                     )
                 }
-                if (initial.stage.isPrompt) item {
+                if (initial.stage == CallStage.OUTCOME) item {
                     Row(
                         modifier = Modifier.fillMaxWidth().height(48.dp).toggleable(
                             value = waitBeforePrompt,
@@ -482,11 +486,11 @@ private fun StatusEditorDialog(
                                     }
                                 }
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!voicemail) Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = repeatAudio, onCheckedChange = { repeatAudio = it })
                                 Text("音频循环播放")
                             }
-                            if (repeatAudio) OutlinedTextField(
+                            if (!voicemail && repeatAudio) OutlinedTextField(
                                 value = audioPlayCount,
                                 onValueChange = { audioPlayCount = it.filter(Char::isDigit).take(2) },
                                 label = { Text("音频播放总次数（0 为无限循环）") },

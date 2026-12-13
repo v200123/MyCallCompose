@@ -40,9 +40,11 @@ class CallRulesTemplateTest {
 
         val waiting = defaultCallStatuses().first { it.id == "waiting" }
         assertEquals(CallStatusDisplay("等待接听", false), waiting.statusDisplay(false))
-        val ended = defaultCallStatuses().first { it.id == "disconnected" }
-        assertEquals(CallStatusDisplay("通话结束", true), ended.statusDisplay(true))
-        assertEquals(CallStatusDisplay("服务结束", true), ended.copy(displayText = "服务结束").statusDisplay(true))
+        for (ended in defaultCallStatuses().filter { it.stage in setOf(CallStage.DISCONNECTING, CallStage.DISCONNECTED) }) {
+            assertEquals(CallStatusDisplay("通话结束", false), ended.statusDisplay(false))
+            assertEquals(CallStatusDisplay("通话结束", true), ended.statusDisplay(true))
+            assertEquals(CallStatusDisplay("服务结束", true), ended.copy(displayText = "服务结束").statusDisplay(true))
+        }
     }
 
     @Test fun coreStatusEditsSurviveSave() {
