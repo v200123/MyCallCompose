@@ -110,31 +110,43 @@ class InCallRuleRuntimeTest {
             assertTrue(bounds(BadgeAsset.TWO.title).right < bounds("录音").left)
             assertTrue(bounds(BadgeAsset.THREE.title).top > bounds("拨号盘").bottom)
 
-            // A Compose-only capture omits VideoView's separate surface. Sample the
-            // composited screen once the solid blue fixture has produced a frame.
+            // Playback starts before the first texture frame. Wait for the blue fixture,
+            // then let the entrance fade finish before measuring the final mask.
             val hold = compose.onNodeWithContentDescription("保持", useUnmergedTree = true)
                 .fetchSemanticsNode()
             val origin = compose.runOnIdle { hold.layoutInfo.coordinates.localToScreen(Offset.Zero) }
             val unit = hold.size.width / 36f
+            fun Bitmap.sample(x: Int, y: Int = 18) = Color(getPixel(
+                (origin.x + x * unit).toInt(), (origin.y + y * unit).toInt(),
+            ))
             compose.waitUntil(3_000) {
                 val frame = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
                 try {
-                    fun sample(x: Int, y: Int = 18) = Color(frame.getPixel(
-                        (origin.x + x * unit).toInt(), (origin.y + y * unit).toInt(),
-                    ))
-                    // Inside the 66 dp square but outside its 33 dp radius.
-                    val outside = sample(43, 43)
-                    if (outside.blue < 0.1f) return@waitUntil false
-                    assertEquals("Single 40% mask", 0.60f, outside.blue, 0.035f)
-                    assertEquals("Shadow clipped to circle", 0f, outside.red, 0.025f)
-                    val gap = sample(18).red
-                    val bar = (sample(11).red + sample(25).red) / 2f
-                    assertEquals("Translucent gray circle", 0.16f * 0.60f, gap, 0.035f)
-                    assertEquals("Disabled white icon", 0.20f, (bar - gap) / (1f - gap), 0.03f)
-                    true
+                    // The green dialing backdrop itself can have a blue channel above 0.1.
+                    val pixel = frame.sample(43, 43)
+                    pixel.blue - pixel.green > 0.2f
                 } finally {
                     frame.recycle()
                 }
+            }
+            compose.mainClock.advanceTimeBy(500L)
+            compose.waitForIdle()
+            val frame = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                // Inside the 66 dp square but outside its 33 dp radius.
+                val outside = frame.sample(43, 43)
+                assertEquals("Single 40% mask", 0.60f, outside.blue, 0.035f)
+                assertEquals("Shadow clipped to circle", 0f, outside.red, 0.025f)
+                val gap = frame.sample(18).red
+                val bar = (frame.sample(11).red + frame.sample(25).red) / 2f
+                assertEquals("Translucent gray circle", 0.16f * 0.60f, gap, 0.035f)
+                assertEquals("Disabled white icon", 0.20f, (bar - gap) / (1f - gap), 0.03f)
+                val innerGlow = frame.sample(18, -9).red
+                val outerGlow = frame.sample(18, -13).red
+                assertTrue("Soft light extends inside the rim", innerGlow > gap + 0.06f)
+                assertTrue("Rim gets brighter towards the edge", outerGlow > innerGlow + 0.08f)
+            } finally {
+                frame.recycle()
             }
         } finally {
             clip.delete()

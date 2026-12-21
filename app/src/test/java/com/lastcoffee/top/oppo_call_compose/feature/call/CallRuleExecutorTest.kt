@@ -9,6 +9,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CallRuleExecutorTest {
+    @Test fun preloadingFollowsTheActualWaitingBranchWithoutAdvancingDialing() {
+        val defaults = CallFlowConfiguration().withProgrammedCallFlow()
+        val skip = PromptRinging(skipWaiting = true)
+        val direct = CallRuleExecutor(defaults, "dialing", 0L, "unreachable", promptRinging = skip)
+        assertFalse(direct.willPlayWaitingMedia())
+
+        val timed = defaults.copy(statuses = defaults.statuses.map {
+            if (it.id == "unreachable") it.copy(waitBeforePromptSeconds = 4) else it
+        })
+        val waiting = CallRuleExecutor(timed, "dialing", 0L, "unreachable", promptRinging = skip)
+        assertTrue(waiting.willPlayWaitingMedia())
+        assertEquals("dialing", waiting.step.rule.id)
+        assertTrue(waiting.advanceIfDue(waiting.step.revision, 2_000L))
+        assertEquals("waiting", waiting.step.rule.id)
+        assertFalse(waiting.willPlayWaitingMedia())
+    }
+
+    @Test fun voicemailPreloadsTheWaitingMediaAndKeepsTheThirtySecondDeadline() {
+        val defaults = CallFlowConfiguration().withProgrammedCallFlow()
+        val call = CallRuleExecutor(defaults, "dialing", 0L, "voicemail")
+        assertTrue(call.willPlayWaitingMedia())
+        assertTrue(call.advanceIfDue(call.step.revision, 2_000L))
+        assertEquals("waiting", call.step.rule.id)
+        assertEquals(30_000L, call.remainingMillis(2_000L))
+    }
+
     @Test fun defaultUnreachableCallWaitsThreeSecondsBeforePlayingThePrompt() {
         val config = CallFlowConfiguration().withProgrammedCallFlow()
         val executor = CallRuleExecutor(config, "dialing", 0L, "unreachable", promptWaitSeconds = 3)

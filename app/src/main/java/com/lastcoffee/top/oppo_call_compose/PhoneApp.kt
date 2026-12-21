@@ -1,5 +1,6 @@
 package com.lastcoffee.top.oppo_call_compose
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -29,11 +30,15 @@ import com.lastcoffee.top.oppo_call_compose.data.PhoneExtrasStore
 import com.lastcoffee.top.oppo_call_compose.data.PhoneAttributionStore
 import com.lastcoffee.top.oppo_call_compose.data.mobileForLookup
 import com.lastcoffee.top.oppo_call_compose.data.mobileForAttribution
+import com.lastcoffee.top.oppo_call_compose.data.normalizePhoneNumber
 import com.lastcoffee.top.oppo_call_compose.data.RingbackBadgeStore
 import com.lastcoffee.top.oppo_call_compose.feature.call.CallDetailScreen
 import com.lastcoffee.top.oppo_call_compose.feature.call.CallRecordingScreen
 import com.lastcoffee.top.oppo_call_compose.feature.call.openRecordingFile
 import com.lastcoffee.top.oppo_call_compose.feature.call.InCallScreen
+import com.lastcoffee.top.oppo_call_compose.feature.call.PreparingCallScreen
+import com.lastcoffee.top.oppo_call_compose.feature.call.rememberDialingColor
+import com.lastcoffee.top.oppo_call_compose.feature.call.rememberInCallBackdrop
 import com.lastcoffee.top.oppo_call_compose.feature.contacts.ContactsScreen
 import com.lastcoffee.top.oppo_call_compose.feature.home.DialClipboardState
 import com.lastcoffee.top.oppo_call_compose.feature.home.PhoneHomeScreen
@@ -55,12 +60,15 @@ import com.lastcoffee.top.oppo_call_compose.feature.settings.CallPromptNumbersSc
 import com.lastcoffee.top.oppo_call_compose.data.CallPromptType
 import com.lastcoffee.top.oppo_call_compose.model.CallAudioMode
 import com.lastcoffee.top.oppo_call_compose.model.CallFlowConfiguration
-import com.lastcoffee.top.oppo_call_compose.model.CallScreenVariant
+import com.lastcoffee.top.oppo_call_compose.model.CallSessionSetup
 import com.lastcoffee.top.oppo_call_compose.model.CallKind
 import com.lastcoffee.top.oppo_call_compose.model.CallRecord
 import com.lastcoffee.top.oppo_call_compose.model.ContactMatch
 import com.lastcoffee.top.oppo_call_compose.ui.theme.OPPO_Call_ComposeTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data object HomeRoute
 private data object SearchRoute
@@ -81,7 +89,8 @@ private data class CallMediaRoute(val mode: CallAudioMode)
 private data class CallDetailRoute(val record: CallRecord)
 private data class CallRecordingRoute(val id: String)
 private data class ContactDetailRoute(val contact: ContactMatch)
-private data class InCallRoute(val number: String, val mode: CallAudioMode, val initialStatusId: String, val configuration: CallFlowConfiguration, val simSlot: Int, val screenVariant: CallScreenVariant, val waitingMediaId: String?)
+// Each dial attempt owns its preparation, even when redialing the same number.
+private class InCallRoute(val number: String, val simSlot: Int)
 
 @Composable
 fun OppoPhoneApp(onDial: (String) -> Unit = {}, onCheckForUpdate: () -> Unit = {}) {
@@ -108,9 +117,8 @@ fun OppoPhoneApp(onDial: (String) -> Unit = {}, onCheckForUpdate: () -> Unit = {
     LaunchedEffect(manualCallStore) { manualCallStore.importLegacyRecords(); manualCallStore.configuration() }
     LaunchedEffect(extras, manualCallStore) { manualCallStore.ensureConfiguredNumbers(extras.configuredNumbers()) }
     val startSimulatedCall: (String, Int) -> Unit = { number, simSlot ->
-        scope.launch {
-            val setup = manualCallStore.prepareCall(number, extras.screenVariantFor(number), extras)
-            backStack.add(InCallRoute(number, setup.mode, setup.initialStatusId, setup.configuration, simSlot, setup.screenVariant, setup.waitingMediaId))
+        if (backStack.lastOrNull() !is InCallRoute) {
+            backStack.add(InCallRoute(number, simSlot))
         }
     }
     val records = manualCalls.map { it.toCallRecord() }
@@ -132,30 +140,61 @@ fun OppoPhoneApp(onDial: (String) -> Unit = {}, onCheckForUpdate: () -> Unit = {
         visibleNumber?.let { attributionStore.request(it, extras) }
     }
 
+    val dialingColor by rememberDialingColor()
     if (activeCall != null) {
-        // Keep the navigation history intact, but remove NavDisplay from the
-        // composition while the call window is transparent so the previous page
-        // cannot show through in place of the system wallpaper.
+        val backdrop = rememberInCallBackdrop(dialingColor)
+        var preparedCall by remember(activeCall) { mutableStateOf<CallSessionSetup?>(null) }
+        LaunchedEffect(activeCall) {
+            val settings = extras
+            try {
+                preparedCall = withContext(Dispatchers.IO) {
+                    manualCallStore.prepareCall(activeCall.number, settings.screenVariantFor(activeCall.number), settings)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (backStack.lastOrNull() === activeCall) {
+                    backStack.removeLastOrNull()
+                    Toast.makeText(context, "拨号失败，请重试", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val contact = remember(activeCall, contacts) {
+            val number = normalizePhoneNumber(activeCall.number)
+            contacts.firstOrNull { normalizePhoneNumber(it.number) == number }
+        }
+        val setup = preparedCall
+        if (setup == null) {
+            PreparingCallScreen(
+                backdrop = backdrop,
+                number = activeCall.number,
+                contact = contact,
+                location = locationFor(activeCall.number),
+                screenVariant = extras.screenVariantFor(activeCall.number),
+                dialingRule = callConfiguration.statuses.first { it.id == "dialing" },
+                simSlot = activeCall.simSlot.takeIf { extras.dualSimDisplayEnabled },
+                onCancel = { if (backStack.lastOrNull() === activeCall) backStack.removeLastOrNull() },
+            )
+            return
+        }
         InCallScreen(
+            backdrop = backdrop,
             number = activeCall.number,
-            mode = activeCall.mode,
-            initialStatusId = activeCall.initialStatusId,
-            configuration = activeCall.configuration,
-            waitingMediaId = activeCall.waitingMediaId,
+            mode = setup.mode,
+            initialStatusId = setup.initialStatusId,
+            configuration = setup.configuration,
+            waitingMediaId = setup.waitingMediaId,
             mediaEntries = mediaEntries,
             extras = extras,
             resolvedLocation = locationFor(activeCall.number),
             simSlot = activeCall.simSlot,
-            screenVariant = activeCall.screenVariant,
-            resolvedContact = contacts.firstOrNull { contact ->
-                com.lastcoffee.top.oppo_call_compose.data.normalizePhoneNumber(contact.number) ==
-                    com.lastcoffee.top.oppo_call_compose.data.normalizePhoneNumber(activeCall.number)
-            },
+            screenVariant = setup.screenVariant,
+            resolvedContact = contact,
             badgeRule = badgeSettings.ruleFor(activeCall.number),
             onRingbackStarted = { badgeStore.assignRuleForPhone(it) },
             onCallFinished = { call ->
                 manualCallStore.add(call)
-                backStack.removeLastOrNull()
+                if (backStack.lastOrNull() === activeCall) backStack.removeLastOrNull()
             },
         )
     } else {

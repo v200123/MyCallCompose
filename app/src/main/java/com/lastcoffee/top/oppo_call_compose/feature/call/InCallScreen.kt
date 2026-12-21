@@ -1,18 +1,21 @@
 package com.lastcoffee.top.oppo_call_compose.feature.call
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaPlayer
 import java.io.File
-import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.widget.VideoView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.EaseInOutSine
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,6 +23,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -50,9 +54,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -60,14 +64,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
@@ -84,8 +86,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -97,6 +97,7 @@ import com.lastcoffee.top.oppo_call_compose.model.CallFlowConfiguration
 import com.lastcoffee.top.oppo_call_compose.model.CallScreenVariant
 import com.lastcoffee.top.oppo_call_compose.model.CallMediaEntry
 import com.lastcoffee.top.oppo_call_compose.model.CallStage
+import com.lastcoffee.top.oppo_call_compose.model.CallStatusRule
 import com.lastcoffee.top.oppo_call_compose.model.CallVisualStyle
 import com.lastcoffee.top.oppo_call_compose.model.CallKind
 import com.lastcoffee.top.oppo_call_compose.model.ManualCall
@@ -105,15 +106,19 @@ import com.lastcoffee.top.oppo_call_compose.data.PhoneExtras
 import com.lastcoffee.top.oppo_call_compose.data.CallPromptType
 import com.lastcoffee.top.oppo_call_compose.data.BadgeRule
 import com.lastcoffee.top.oppo_call_compose.data.normalizePhoneNumber
+import com.lastcoffee.top.oppo_call_compose.ui.common.CALL_BUTTON_REVEAL_MS
 import com.lastcoffee.top.oppo_call_compose.ui.common.InCallButtonGroup
 import com.lastcoffee.top.oppo_call_compose.ui.common.InCallButtonSurface
+import com.lastcoffee.top.oppo_call_compose.ui.common.inCallPreviewBackdrop
 import com.lastcoffee.top.oppo_call_compose.ui.common.rememberDialpadTone
 import com.lastcoffee.top.oppo_call_compose.ui.common.rememberDialpadToneInteractionSource
 import com.lastcoffee.top.oppo_call_compose.model.defaultCallStatuses
 import com.lastcoffee.top.oppo_call_compose.model.defaultButtons
 import com.lastcoffee.top.oppo_call_compose.model.statusDisplay
 import com.lastcoffee.top.oppo_call_compose.ui.theme.OPPO_Call_ComposeTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private enum class CallSessionState {
     DIALING, WAITING_FOR_ANSWER, PLAYING_OUTCOME, ACTIVE, ON_HOLD, DISCONNECTING, DISCONNECTED
@@ -144,6 +149,7 @@ internal fun InCallScreen(
     screenVariant: CallScreenVariant = CallScreenVariant.forNumber(number),
     resolvedContact: ContactMatch? = null,
     badgeRule: BadgeRule? = null,
+    backdrop: Modifier = Modifier.inCallPreviewBackdrop(),
     onRingbackStarted: (String) -> Unit = {},
     onCallFinished: suspend (ManualCall) -> Unit,
 ) {
@@ -199,7 +205,6 @@ internal fun InCallScreen(
     val audioRoute = remember(context, isPreview) { if (isPreview) null else CallAudioRoute(context) }
     val lifecycleOwner = context as? LifecycleOwner
     var isResumed by remember { mutableStateOf(lifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) ?: true) }
-    val contact = resolvedContact
     val noAnswerType = CallPromptType.NO_ANSWER
     val noAnswerRuleId = executor.statuses.firstOrNull {
         it.id == extras.promptRuleFor(noAnswerType) && noAnswerType.acceptsRule(it)
@@ -223,12 +228,7 @@ internal fun InCallScreen(
             CallPromptType.IN_CALL -> CallOutcome.IN_CALL
             CallPromptType.VOICEMAIL, null -> null
         } else null
-    val displayName = contact?.name ?: if (normalizePhoneNumber(number) == "10086") "中国移动" else number
-    val displayNumber = contact?.number
-    // An avatar belongs to the caller identity, not to the call's connection state.
-    val hasCallerAvatar = screenVariant == CallScreenVariant.WITH_AVATAR
-    val avatarBitmap = remember(extras.avatarPhotoFor(number)) { decodeAvatarFile(extras.avatarPhotoFor(number)) }
-    val location = extras.locationFor(number) ?: resolvedLocation ?: contact?.location ?: "未知归属地"
+    val location = extras.locationFor(number) ?: resolvedLocation ?: resolvedContact?.location ?: "未知归属地"
     val currentMedia = remember(activeRule, mediaEntries, waitingMedia, promptRuleActive, activePromptType) {
         val selectedMedia = mediaEntries.firstOrNull {
             it.id == activeRule.mediaEntryId && (it.mode.isCallMode ||
@@ -318,26 +318,6 @@ internal fun InCallScreen(
         val remainingMillis = (connectedAtMillis + delaySeconds * 1_000L - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
         delay(remainingMillis)
         requestHangup()
-    }
-
-    DisposableEffect(context) {
-        val window = (context as? Activity)?.window
-        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        val wasLightStatusBar = bars?.isAppearanceLightStatusBars
-        val wasLightNavigationBar = bars?.isAppearanceLightNavigationBars
-        val wasNavigationBarContrastEnforced = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window?.isNavigationBarContrastEnforced
-        } else null
-        bars?.isAppearanceLightStatusBars = false
-        bars?.isAppearanceLightNavigationBars = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window?.isNavigationBarContrastEnforced = false
-        onDispose {
-            if (wasLightStatusBar != null) bars?.isAppearanceLightStatusBars = wasLightStatusBar
-            if (wasLightNavigationBar != null) bars?.isAppearanceLightNavigationBars = wasLightNavigationBar
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && wasNavigationBarContrastEnforced != null) {
-                window?.isNavigationBarContrastEnforced = wasNavigationBarContrastEnforced
-            }
-        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -537,20 +517,9 @@ internal fun InCallScreen(
     val statusSeconds = displayedStatusSeconds.takeIf { statusDisplay.showsTimer }
     val videoSource = currentMedia
         ?.takeIf { playStep && !showEndedCall && !ringbackVideoError && it.mimeType.startsWith("video/") }
-        ?.let { Uri.fromFile(File(it.filePath)) }
     val overVideo = videoSource != null
     val screenHeight = LocalConfiguration.current.screenHeightDp
     val compactHeight = screenHeight < 600 || (overVideo && screenHeight < 700)
-    val headerTop = when {
-        compactHeight -> 12.dp
-        dialpadOpen -> 24.dp
-        else -> 72.dp
-    }
-    val statusTop = when {
-        compactHeight -> 8.dp
-        hasCallerAvatar -> 23.dp
-        else -> 25.dp
-    }
     fun ruleFor(id: CallButtonId) = activeRule.buttons.firstOrNull { it.id == id }
         ?: defaultButtons(activeRule.stage).first { it.id == id }
     val canSelectNoAnswer = isOutgoing && connectedAt == null && noAnswerRuleId != null &&
@@ -559,77 +528,53 @@ internal fun InCallScreen(
     val navigationPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hangupAreaHeight = if (dialpadOpen) 48.dp else 84.dp
 
-    Surface(color = Color.Transparent, modifier = Modifier.fillMaxSize().drawWithContent {
-        // The call Activity switches from an opaque page to a transparent
-        // wallpaper window. Clear the previous frame before drawing controls.
-        drawRect(Color.Transparent, blendMode = BlendMode.Clear)
-        drawContent()
-    }) {
-      Box(modifier = Modifier.fillMaxSize()) {
-        InCallBackdrop(blurWallpaper = !overVideo)
-        if (videoSource != null) {
-            key(stepRevision, videoSource) {
-                RingbackVideo(
-                    uri = videoSource,
-                    playCount = activeRule.audioPlayCount,
-                    onFinished = { onStepAudioFinished(stepRevision) },
-                    onError = {
-                        if (executor.isCurrent(stepRevision)) {
-                            ringbackVideoError = true
-                            if (!promptRuleActive) onStepAudioFinished(stepRevision)
-                        }
-                    },
-                    onStarted = { if (executor.isCurrent(stepRevision) && isOutgoing) onRingbackStarted(number) },
-                )
+    Surface(color = Color.Transparent, modifier = Modifier.fillMaxSize()) {
+      Box(modifier = Modifier.fillMaxSize().then(backdrop)) {
+        if (isResumed) {
+            // Preloading without a playback request keeps the dialing step silent.
+            val preload = waitingMedia?.takeIf {
+                it.mimeType.startsWith("video/") && executor.willPlayWaitingMedia()
             }
-            // InCallUI's incomingVideoMask covers the main video while the call card is visible.
-            // This screen keeps the card visible, including when the keypad is open.
-            Box(Modifier.fillMaxSize().background(Color(0x66000000)))
-            if (isOutgoing && badgeRule != null) InCallRingbackBadges(badgeRule, compactHeight || dialpadOpen)
+            val playback = if (videoSource == null) null else RingbackPlayback(
+                revision = stepRevision,
+                playCount = activeRule.audioPlayCount,
+                deadlineMillis = remember(executor, executionStep) {
+                    val now = SystemClock.elapsedRealtime()
+                    executor.remainingMillis(now)?.let { now + it }
+                },
+                onFinished = { onStepAudioFinished(stepRevision) },
+                onError = {
+                    if (executor.isCurrent(stepRevision)) {
+                        ringbackVideoError = true
+                        if (!promptRuleActive) onStepAudioFinished(stepRevision)
+                    }
+                },
+                onStarted = { if (executor.isCurrent(stepRevision) && isOutgoing) onRingbackStarted(number) },
+            )
+            RingbackVideoLayer(
+                path = (videoSource ?: preload)?.filePath,
+                playback = playback,
+                badgeRule = badgeRule.takeIf { isOutgoing },
+                compactHeader = compactHeight || dialpadOpen,
+            )
         }
         Column(
             modifier = Modifier.fillMaxSize().padding(WindowInsets.statusBars.asPaddingValues())
                 .padding(bottom = navigationPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().weight(1f).padding(start = 16.dp, end = 16.dp, top = headerTop),
-                horizontalAlignment = if (!hasCallerAvatar) Alignment.CenterHorizontally else Alignment.Start,
+            CallHeader(
+                number = number,
+                contact = resolvedContact,
+                location = location,
+                screenVariant = screenVariant,
+                activeRule = activeRule,
+                compactHeight = compactHeight,
+                connected = connectedAt != null,
+                dialpadOpen = dialpadOpen,
+                avatarPath = extras.avatarPhotoFor(number),
             ) {
-                if (!hasCallerAvatar) {
-                    Text(
-                        formatOutgoingNumber(displayName),
-                        color = activeRule.callerNameStyle.textColor(Color.White),
-                        fontSize = activeRule.callerNameStyle.fontSizeSp?.sp ?: 36.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        if (connectedAt == null) location else displayNumber ?: location,
-                        color = activeRule.locationTextStyle.textColor(Color.White),
-                        fontSize = activeRule.locationTextStyle.fontSizeSp?.sp ?: 16.sp,
-                        modifier = Modifier.padding(top = 6.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(displayName, color = activeRule.callerNameStyle.textColor(Color.White), fontSize = activeRule.callerNameStyle.fontSizeSp?.sp ?: 36.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(displayNumber ?: if (number == "10086") "10086 服务号码" else location,
-                                color = activeRule.callerNumberStyle.textColor(Color.White), fontSize = activeRule.callerNumberStyle.fontSizeSp?.sp ?: 18.sp,
-                                modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Box(modifier = Modifier.padding(start = 12.dp).size(70.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                            if (avatarBitmap != null) Image(avatarBitmap.asImageBitmap(), contentDescription = "联系人头像",
-                                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            else Icon(Icons.Filled.Person, contentDescription = "联系人头像", tint = Color(0xFF535353), modifier = Modifier.size(46.dp))
-                        }
-                    }
-                }
-                Box(Modifier.padding(top = statusTop)) {
+                Box {
                     val statusAction = if (canSelectNoAnswer) Modifier.clickable(
                         interactionSource = null,
                         indication = null,
@@ -762,6 +707,115 @@ internal fun InCallScreen(
     }
 }
 
+/** Show the caller and a working cancel button without waiting for rule or media setup. */
+@Composable
+internal fun PreparingCallScreen(
+    backdrop: Modifier,
+    number: String,
+    contact: ContactMatch?,
+    location: String?,
+    screenVariant: CallScreenVariant,
+    dialingRule: CallStatusRule,
+    simSlot: Int?,
+    onCancel: () -> Unit,
+) {
+    BackHandler(onBack = onCancel)
+    Box(Modifier.fillMaxSize().then(backdrop)) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(WindowInsets.statusBars.asPaddingValues())
+                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 84.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            CallHeader(
+                number = number,
+                contact = contact,
+                location = location ?: contact?.location ?: "未知归属地",
+                screenVariant = screenVariant,
+                activeRule = dialingRule,
+                compactHeight = LocalConfiguration.current.screenHeightDp < 600,
+            ) {
+                val display = dialingRule.statusDisplay(hasConnected = false)
+                CallStatusLine(display.text, 0.takeIf { display.showsTimer }, simSlot = simSlot)
+            }
+            val hangup = dialingRule.buttons.first { it.id == CallButtonId.HANGUP }
+            InCallHangup(hangup, enabled = hangup.enabled, overVideo = false, onClick = onCancel)
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.CallHeader(
+    number: String,
+    contact: ContactMatch?,
+    location: String,
+    screenVariant: CallScreenVariant,
+    activeRule: CallStatusRule,
+    compactHeight: Boolean,
+    connected: Boolean = false,
+    dialpadOpen: Boolean = false,
+    avatarPath: String? = null,
+    status: @Composable () -> Unit,
+) {
+    val displayName = contact?.name ?: if (normalizePhoneNumber(number) == "10086") "中国移动" else number
+    val displayNumber = contact?.number
+    // An avatar belongs to the caller identity, not to the call's connection state.
+    val hasCallerAvatar = screenVariant == CallScreenVariant.WITH_AVATAR
+    val headerTop = when {
+        compactHeight -> 12.dp
+        dialpadOpen -> 24.dp
+        else -> 72.dp
+    }
+    val statusTop = when {
+        compactHeight -> 8.dp
+        hasCallerAvatar -> 23.dp
+        else -> 25.dp
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().weight(1f).padding(start = 16.dp, end = 16.dp, top = headerTop),
+        horizontalAlignment = if (!hasCallerAvatar) Alignment.CenterHorizontally else Alignment.Start,
+    ) {
+        if (!hasCallerAvatar) {
+            Text(
+                formatOutgoingNumber(displayName),
+                color = activeRule.callerNameStyle.textColor(Color.White),
+                fontSize = activeRule.callerNameStyle.fontSizeSp?.sp ?: 36.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                if (!connected) location else displayNumber ?: location,
+                color = activeRule.locationTextStyle.textColor(Color.White),
+                fontSize = activeRule.locationTextStyle.fontSizeSp?.sp ?: 16.sp,
+                modifier = Modifier.padding(top = 6.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(displayName, color = activeRule.callerNameStyle.textColor(Color.White), fontSize = activeRule.callerNameStyle.fontSizeSp?.sp ?: 36.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(displayNumber ?: if (number == "10086") "10086 服务号码" else location,
+                        color = activeRule.callerNumberStyle.textColor(Color.White), fontSize = activeRule.callerNumberStyle.fontSizeSp?.sp ?: 18.sp,
+                        modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Box(modifier = Modifier.padding(start = 12.dp).size(70.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
+                    val avatar by produceState<Bitmap?>(null, avatarPath) {
+                        value = avatarPath?.let { withContext(Dispatchers.IO) { decodeAvatarFile(it) } }
+                    }
+                    val avatarBitmap = avatar
+                    if (avatarBitmap != null) Image(avatarBitmap.asImageBitmap(), contentDescription = "联系人头像",
+                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Icon(Icons.Filled.Person, contentDescription = "联系人头像", tint = Color(0xFF535353), modifier = Modifier.size(46.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(statusTop))
+        status()
+    }
+}
+
 @Composable
 private fun CallStatusLine(
     statusText: String?,
@@ -869,41 +923,6 @@ private fun isAvailableDefaultTone(entry: CallMediaEntry): Boolean =
     entry.mode == CallAudioMode.DEFAULT_TONE && entry.mode.acceptsMimeType(entry.mimeType) && File(entry.filePath).isFile
 
 @Composable
-private fun RingbackVideo(uri: Uri, playCount: Int, onError: () -> Unit, onStarted: () -> Unit, onFinished: () -> Unit) {
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { context ->
-            VideoView(context).apply {
-                var completedPlays = 0
-                setAudioAttributes(callAudioAttributes)
-                setOnPreparedListener { player ->
-                    player.isLooping = playCount == 0
-                    runCatching { start() }.onSuccess { onStarted() }.onFailure { onError() }
-                }
-                if (playCount > 0) setOnCompletionListener {
-                    completedPlays++
-                    if (completedPlays < playCount) {
-                        // Starting a completed MediaPlayer replays the clip from the beginning.
-                        runCatching { start() }.onFailure { onError() }
-                    } else onFinished()
-                }
-                setOnErrorListener { _, _, _ ->
-                    onError()
-                    true
-                }
-                runCatching { setVideoURI(uri) }.onFailure { onError() }
-            }
-        },
-        onRelease = {
-            it.setOnPreparedListener(null)
-            it.setOnCompletionListener(null)
-            it.setOnErrorListener(null)
-            it.stopPlayback()
-        },
-    )
-}
-
-@Composable
 private fun InCallAction(
     id: CallButtonId,
     label: String,
@@ -917,42 +936,53 @@ private fun InCallAction(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    // FunctionButtonLayout dims the whole bottom action. InCallButtonItem dims icon and label separately.
-    val dimGroup = overVideo && !enabled && (id == CallButtonId.SPEAKER || id == CallButtonId.KEYPAD)
+    // A running recording or speaker route stays visible even if the next rule disables its toggle.
+    val activeToggle = selected && (id == CallButtonId.SPEAKER || id == CallButtonId.RECORD)
+    val dimGroup = overVideo && !enabled && !activeToggle && (id == CallButtonId.SPEAKER || id == CallButtonId.KEYPAD)
     val isAssistant = id == CallButtonId.AI_CALL_ASSISTANT
+    val iconAlpha by animateFloatAsState(
+        targetValue = when {
+            enabled || dimGroup || activeToggle -> 1f
+            overVideo -> 0.2f
+            else -> 0.3f
+        },
+        animationSpec = tween(if (enabled) CALL_BUTTON_REVEAL_MS else 150, easing = EaseInOutSine),
+        label = "call action icon",
+    )
+    val iconColor = if (activeToggle) Color.Black
+        else visualStyle.textColor(if (selected && enabled) Color.Black else Color.White)
     Column(modifier = Modifier.width(88.dp).offset(visualStyle.offsetXdp.dp, visualStyle.offsetYdp.dp)
         .alpha(if (dimGroup) 0.3f else 1f)
         .semantics { this.selected = selected }
         .clickable(enabled = enabled, role = Role.Button, interactionSource = interactionSource, indication = null, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         InCallButtonSurface(
-            selected = selected,
+            selected = activeToggle || (enabled && selected),
             pressed = pressed,
             enabled = enabled,
             overVideo = overVideo,
-            customColor = visualStyle.backgroundColorArgb?.let { Color(it.toULong()) },
+            customColor = if (activeToggle) null else visualStyle.backgroundColorArgb?.let { Color(it.toULong()) },
         ) {
             Image(
                 icon, contentDescription = accessibilityLabel, modifier = Modifier.size(if (isAssistant) 66.dp else 36.dp),
-                alpha = when {
-                    enabled || dimGroup -> 1f
-                    overVideo -> 0.2f
-                    else -> 0.3f
-                },
-                colorFilter = if (!isAssistant) ColorFilter.tint(
-                    visualStyle.textColor(if (selected && enabled) Color.Black else Color.White)
-                ) else null,
+                alpha = if (activeToggle) 1f else iconAlpha,
+                colorFilter = if (isAssistant) null else ColorFilter.tint(iconColor),
             )
         }
-        InCallButtonLabel(label, visualStyle, dimLabel = !enabled && !dimGroup)
+        InCallButtonLabel(label, visualStyle, dimLabel = !enabled && !dimGroup && !activeToggle)
     }
 }
 
 @Composable
 private fun InCallButtonLabel(label: String, visualStyle: CallVisualStyle, dimLabel: Boolean) {
+    val labelColor by animateColorAsState(
+        targetValue = visualStyle.textColor(if (dimLabel) Color(0x4DFFFFFF) else Color.White),
+        animationSpec = tween(if (dimLabel) 150 else CALL_BUTTON_REVEAL_MS, easing = EaseInOutSine),
+        label = "call action label",
+    )
     Text(
         label,
         modifier = Modifier.padding(top = 6.dp),
-        color = visualStyle.textColor(if (dimLabel) Color(0x4DFFFFFF) else Color.White),
+        color = labelColor,
         fontSize = visualStyle.fontSizeSp?.sp ?: 12.sp,
         fontWeight = FontWeight.Medium,
         textAlign = TextAlign.Center,

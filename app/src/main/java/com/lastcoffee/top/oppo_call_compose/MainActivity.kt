@@ -1,5 +1,6 @@
 package com.lastcoffee.top.oppo_call_compose
 
+import android.graphics.PixelFormat
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,12 +14,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep an alpha-capable surface across dialer and wallpaper transitions.
+        window.setFormat(PixelFormat.TRANSLUCENT)
         appUpdater = AppUpdater.register(
             activity = this,
             config = UpdateConfig(baseUrl = BuildConfig.UPDATE_SERVICE_BASE_URL),
         )
         enableEdgeToEdge()
-        setContent {            OPPO_Call_ComposeTheme(darkTheme = false, dynamicColor = false) {
+        setContent {
+            OPPO_Call_ComposeTheme(darkTheme = false, dynamicColor = false) {
                 OppoPhoneApp(onCheckForUpdate = appUpdater::checkAndShowUserInitiated)
             }
         }

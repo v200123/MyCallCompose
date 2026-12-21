@@ -88,6 +88,12 @@ internal class CallRuleExecutor(
         return enter(ending, now)
     }
 
+    fun willPlayWaitingMedia(): Boolean {
+        if (step.rule.stage != CallStage.DIALING) return false
+        val next = nextRule() ?: return false
+        return next.stage == CallStage.WAITING && !next.playSoundOnce
+    }
+
     private fun nextRule(): CallStatusRule? {
         val prompt = selectedPrompt
         if (step.rule.stage == CallStage.DIALING && prompt != null) {

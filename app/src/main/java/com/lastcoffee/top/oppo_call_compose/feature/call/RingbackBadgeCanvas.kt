@@ -38,7 +38,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun InCallRingbackBadges(rule: BadgeRule, compactHeader: Boolean) {
+internal fun InCallRingbackBadges(rule: BadgeRule, compactHeader: Boolean, animated: Boolean) {
     // Only anchor untouched presets to the screen edges. Edited layouts use the editor's coordinates.
     val edgeRule = remember(rule, compactHeader) {
         if (!rule.isPreset || BadgeSettings().rules.none { it.id == rule.id && it.placements == rule.placements }) {
@@ -60,7 +60,7 @@ internal fun InCallRingbackBadges(rule: BadgeRule, compactHeader: Boolean) {
         rule = edgeRule ?: rule,
         modifier = if (edgeRule != null) canvas.systemBarsPadding().padding(8.dp)
             else canvas.padding(top = 60.dp, bottom = 100.dp),
-        animated = true,
+        animated = animated,
     )
 }
 
