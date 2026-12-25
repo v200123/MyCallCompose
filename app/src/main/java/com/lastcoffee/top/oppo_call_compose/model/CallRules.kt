@@ -94,6 +94,9 @@ data class CallStatusRule(
     val displayMode: CallStatusDisplayMode = CallStatusDisplayMode.DEFAULT,
     /** Optional fixed time in WAITING before entering this prompt. */
     val waitBeforePromptSeconds: Int? = null,
+    /** Optional overrides on the waiting rule. Null keeps the rule's timing and repeat policy. */
+    val ringbackSeconds: Int? = null,
+    val toneSeconds: Int? = null,
 )
 
 internal data class CallStatusDisplay(val text: String?, val showsTimer: Boolean)

@@ -1,23 +1,47 @@
 package com.lastcoffee.top.oppo_call_compose.feature.home
 
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 
 internal data class ClipboardDialNumber(val number: String, val copiedAt: Long)
 
-// Lives above the dialpad so a call can remove and recreate the home screen.
-internal class DialClipboardState {
-    var dialedClip by mutableStateOf<ClipboardDialNumber?>(null)
-        private set
+private const val DIALED_COPY_TIME = "dialed_copy_time"
+
+@Composable
+internal fun rememberDialClipboardState(): DialClipboardState {
+    val context = LocalContext.current
+    return remember(context) {
+        DialClipboardState(context.getSharedPreferences("dial_clipboard", Context.MODE_PRIVATE))
+    }
+}
+
+// Persist the copy event only. The number stays in memory and a fresh copy can be suggested again.
+internal class DialClipboardState(
+    private val restoredCopyTime: Long,
+    private val saveCopyTime: (Long) -> Unit,
+) {
+    constructor(preferences: SharedPreferences) : this(
+        preferences.getLong(DIALED_COPY_TIME, 0L),
+        { time -> preferences.edit().putLong(DIALED_COPY_TIME, time).apply() },
+    )
+
+    private var dialedClip by mutableStateOf<ClipboardDialNumber?>(null)
+
+    fun wasDialed(clip: ClipboardDialNumber): Boolean =
+        dialedClip?.let { it == clip } ?: (clip.copiedAt > 0L && clip.copiedAt == restoredCopyTime)
 
     fun onDial(number: String, clip: ClipboardDialNumber?) {
         if (clip != null && clip.number == qualifiedClipboardDialNumber(number)) {
             dialedClip = clip
+            saveCopyTime(clip.copiedAt)
         }
     }
 }

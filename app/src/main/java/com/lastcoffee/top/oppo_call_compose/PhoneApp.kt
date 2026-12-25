@@ -36,12 +36,11 @@ import com.lastcoffee.top.oppo_call_compose.feature.call.CallDetailScreen
 import com.lastcoffee.top.oppo_call_compose.feature.call.CallRecordingScreen
 import com.lastcoffee.top.oppo_call_compose.feature.call.openRecordingFile
 import com.lastcoffee.top.oppo_call_compose.feature.call.InCallScreen
-import com.lastcoffee.top.oppo_call_compose.feature.call.PreparingCallScreen
 import com.lastcoffee.top.oppo_call_compose.feature.call.rememberDialingColor
 import com.lastcoffee.top.oppo_call_compose.feature.call.rememberInCallBackdrop
 import com.lastcoffee.top.oppo_call_compose.feature.contacts.ContactsScreen
-import com.lastcoffee.top.oppo_call_compose.feature.home.DialClipboardState
 import com.lastcoffee.top.oppo_call_compose.feature.home.PhoneHomeScreen
+import com.lastcoffee.top.oppo_call_compose.feature.home.rememberDialClipboardState
 import com.lastcoffee.top.oppo_call_compose.feature.settings.AddCallRecordScreen
 import com.lastcoffee.top.oppo_call_compose.feature.settings.CallMediaFiles
 import com.lastcoffee.top.oppo_call_compose.feature.settings.CallMediaLibraryScreen
@@ -113,7 +112,7 @@ fun OppoPhoneApp(onDial: (String) -> Unit = {}, onCheckForUpdate: () -> Unit = {
     val mediaEntries by manualCallStore.mediaEntries.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     val backStack = remember { mutableStateListOf<Any>(HomeRoute) }
-    val dialClipboard = remember { DialClipboardState() }
+    val dialClipboard = rememberDialClipboardState()
     LaunchedEffect(manualCallStore) { manualCallStore.importLegacyRecords(); manualCallStore.configuration() }
     LaunchedEffect(extras, manualCallStore) { manualCallStore.ensureConfiguredNumbers(extras.configuredNumbers()) }
     val startSimulatedCall: (String, Int) -> Unit = { number, simSlot ->
@@ -164,34 +163,25 @@ fun OppoPhoneApp(onDial: (String) -> Unit = {}, onCheckForUpdate: () -> Unit = {
             contacts.firstOrNull { normalizePhoneNumber(it.number) == number }
         }
         val setup = preparedCall
-        if (setup == null) {
-            PreparingCallScreen(
-                backdrop = backdrop,
-                number = activeCall.number,
-                contact = contact,
-                location = locationFor(activeCall.number),
-                screenVariant = extras.screenVariantFor(activeCall.number),
-                dialingRule = callConfiguration.statuses.first { it.id == "dialing" },
-                simSlot = activeCall.simSlot.takeIf { extras.dualSimDisplayEnabled },
-                onCancel = { if (backStack.lastOrNull() === activeCall) backStack.removeLastOrNull() },
-            )
-            return
-        }
+        // Keep one set of controls and their interaction state while Room resolves the number.
         InCallScreen(
             backdrop = backdrop,
             number = activeCall.number,
-            mode = setup.mode,
-            initialStatusId = setup.initialStatusId,
-            configuration = setup.configuration,
-            waitingMediaId = setup.waitingMediaId,
-            mediaEntries = mediaEntries,
+            mode = setup?.mode ?: callConfiguration.selectedAudioMode,
+            initialStatusId = setup?.initialStatusId ?: "dialing",
+            configuration = setup?.configuration ?: callConfiguration,
+            waitingMediaId = setup?.waitingMediaId,
+            mediaEntries = if (setup == null) emptyList() else mediaEntries,
             extras = extras,
             resolvedLocation = locationFor(activeCall.number),
             simSlot = activeCall.simSlot,
-            screenVariant = setup.screenVariant,
+            screenVariant = setup?.screenVariant ?: extras.screenVariantFor(activeCall.number),
             resolvedContact = contact,
             badgeRule = badgeSettings.ruleFor(activeCall.number),
             onRingbackStarted = { badgeStore.assignRuleForPhone(it) },
+            onCancelPreparation = if (setup == null) ({
+                if (backStack.lastOrNull() === activeCall) backStack.removeLastOrNull()
+            }) else null,
             onCallFinished = { call ->
                 manualCallStore.add(call)
                 if (backStack.lastOrNull() === activeCall) backStack.removeLastOrNull()
@@ -254,6 +244,7 @@ fun OppoPhoneApp(onDial: (String) -> Unit = {}, onCheckForUpdate: () -> Unit = {
                 entry<SettingsRoute> {
                     SettingsScreen(
                         calls = manualCallStore,
+                        waitingRule = callConfiguration.statuses.first { it.id == "waiting" },
                         extras = extrasStore,
                         badges = badgeStore,
                         onBack = { backStack.removeLastOrNull() },

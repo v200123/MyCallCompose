@@ -50,6 +50,7 @@ import com.lastcoffee.top.oppo_call_compose.data.ConfigurationPackage
 import com.lastcoffee.top.oppo_call_compose.data.ManualCallStore
 import com.lastcoffee.top.oppo_call_compose.data.PhoneExtrasStore
 import com.lastcoffee.top.oppo_call_compose.data.RingbackBadgeStore
+import com.lastcoffee.top.oppo_call_compose.model.CallStatusRule
 import androidx.core.content.FileProvider
 import com.lastcoffee.top.oppo_call_compose.ui.theme.OPPO_Call_ComposeTheme
 import kotlinx.coroutines.launch
@@ -57,6 +58,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     calls: ManualCallStore,
+    waitingRule: CallStatusRule,
     extras: PhoneExtrasStore,
     badges: RingbackBadgeStore,
     onBack: () -> Unit,
@@ -126,6 +128,7 @@ fun SettingsScreen(
             Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             SimDisplaySettings(extras)
             DialpadToneSettings(extras)
+            RingingDurationSettings(waitingRule, calls::setRingingDurations)
             Row(
                 modifier = Modifier.fillMaxWidth().padding(16.dp)
                     .background(Color.White, RoundedCornerShape(20.dp))

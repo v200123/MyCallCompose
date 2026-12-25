@@ -1,7 +1,5 @@
 package com.lastcoffee.top.oppo_call_compose.ui.common
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -24,8 +22,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-internal const val CALL_BUTTON_REVEAL_MS = 520
-
 @Composable
 internal fun InCallButtonSurface(
     modifier: Modifier = Modifier,
@@ -41,21 +37,7 @@ internal fun InCallButtonSurface(
     val whiteFill = selected && customColor == null
     val isPressed = enabled && pressed
     val groupLight = LocalInCallLight.current
-    val background by animateColorAsState(
-        targetValue = customColor ?: if (whiteFill) Color.White else InCallButtonBackground,
-        animationSpec = tween(150),
-        label = "call button selection",
-    )
-    val edgeLightAmount by animateFloatAsState(
-        targetValue = when {
-            whiteFill || customColor != null -> 0f
-            overVideo -> 1f
-            enabled -> 0.80f
-            else -> 0.55f
-        },
-        animationSpec = tween(CALL_BUTTON_REVEAL_MS, easing = EaseInOutSine),
-        label = "call button edge light",
-    )
+    val background = customColor ?: if (whiteFill) Color.White else InCallButtonBackground
     val pressAmount by animateFloatAsState(
         targetValue = if (isPressed) 1f else 0f,
         animationSpec = if (overVideo) spring(dampingRatio = 1f, stiffness = 438.65f)
@@ -65,14 +47,14 @@ internal fun InCallButtonSurface(
     Box(
         modifier = modifier
             .size(diameter)
-            .trackButtonPress(groupLight, isPressed, glowColor)
+            .trackButtonPress(groupLight, overVideo && isPressed, glowColor)
             .graphicsLayer {
                 val scale = 1f - (if (overVideo) 0.0672f else 0.10f) * pressAmount
                 scaleX = scale
                 scaleY = scale
             }
-            // Paint the white face in the same frame as the black icon, independent of the video.
-            .background(if (whiteFill) Color.White else background, CircleShape)
+            // Switch the face and icon in the same frame, including when speaker is turned off.
+            .background(background, CircleShape)
             .drawWithCache {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val radius = size.minDimension / 2f
@@ -106,13 +88,13 @@ internal fun InCallButtonSurface(
                     radius = haloRadius,
                 )
                 onDrawBehind {
-                    if (!whiteFill && edgeLightAmount > 0f) {
-                        drawCircle(innerLight, radius, alpha = edgeLightAmount)
+                    if (!whiteFill && customColor == null) {
+                        drawCircle(innerLight, radius, alpha = 0.8f)
                         drawCircle(rim, (radius - rimWidth / 2f).coerceAtLeast(0f),
-                            alpha = edgeLightAmount, style = Stroke(rimWidth))
+                            alpha = 0.8f, style = Stroke(rimWidth))
                     }
                     if (pressAmount > 0f) {
-                        drawCircle(pressGlow, if (groupLight == null) haloRadius else radius, alpha = pressAmount)
+                        drawCircle(pressGlow, if (overVideo && groupLight != null) radius else haloRadius, alpha = pressAmount)
                     }
                 }
             }

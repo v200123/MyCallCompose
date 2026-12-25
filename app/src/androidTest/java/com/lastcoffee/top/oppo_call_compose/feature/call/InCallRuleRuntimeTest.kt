@@ -177,6 +177,45 @@ class InCallRuleRuntimeTest {
         waitForText("您拨打的号码已关机")
     }
 
+    @Test fun blockedRingbackUsesToneDurationAndDoesNotCountItAsTalkTime() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val tone = File.createTempFile("waiting-", ".mp3", context.cacheDir)
+        try {
+            context.resources.openRawResource(R.raw.audio_call).use { input -> tone.outputStream().use(input::copyTo) }
+            val number = "13700000005"
+            val configuration = CallFlowConfiguration(statuses = defaultCallStatuses().map { rule ->
+                when (rule.id) {
+                    "dialing" -> rule.copy(durationSeconds = 1)
+                    "waiting" -> rule.copy(ringbackSeconds = 2, toneSeconds = 5)
+                    "active" -> rule.copy(displayText = "已接听")
+                    else -> rule
+                }
+            })
+            compose.setContent {
+                OPPO_Call_ComposeTheme {
+                    InCallScreen(
+                        number = number, mode = CallAudioMode.RINGBACK, initialStatusId = "dialing",
+                        configuration = configuration,
+                        mediaEntries = listOf(CallMediaEntry("tone", CallAudioMode.DEFAULT_TONE, "嘟嘟声", tone.path, "audio/mpeg")),
+                        extras = PhoneExtras(noRingbackNumbers = setOf(number)),
+                        onCallFinished = { finished.set(it) },
+                    )
+                }
+            }
+            waitForText("等待接听")
+            val started = SystemClock.elapsedRealtime()
+            waitForText("已接听", 7_000)
+            val duration = SystemClock.elapsedRealtime() - started
+            assertTrue("Tone stage lasted ${duration}ms", duration in 4_200L..6_500L)
+            compose.onNodeWithText("00:00").assertIsDisplayed()
+            compose.onNodeWithContentDescription("挂断").performClick()
+            compose.waitUntil(5_000) { finished.get() != null }
+            assertTrue(finished.get()!!.durationSeconds < 2)
+        } finally {
+            tone.delete()
+        }
+    }
+
     @Test fun unansweredMusicPlaysBeforeTheOutcomeAndNeverConnects() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val song = File(context.cacheDir, "unanswered-preview-song.mp3")

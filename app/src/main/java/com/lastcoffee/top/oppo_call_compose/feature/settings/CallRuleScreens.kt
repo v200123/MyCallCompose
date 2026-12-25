@@ -70,6 +70,7 @@ import com.lastcoffee.top.oppo_call_compose.data.CallPromptType
 import com.lastcoffee.top.oppo_call_compose.data.PhoneExtras
 import com.lastcoffee.top.oppo_call_compose.data.PhoneExtrasStore
 import com.lastcoffee.top.oppo_call_compose.data.normalizePhoneNumber
+import com.lastcoffee.top.oppo_call_compose.feature.call.usesDefaultRingingDuration
 import com.lastcoffee.top.oppo_call_compose.model.CallAudioMode
 import com.lastcoffee.top.oppo_call_compose.model.CallFlowConfiguration
 import com.lastcoffee.top.oppo_call_compose.model.CallScreenVariant
@@ -205,13 +206,14 @@ fun CallRulesScreen(
                                 Text(status.settingsTitle, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                                 val durationLabel = when {
                                     status.stage == CallStage.VOICEMAIL -> "滴声结束 1 秒后接通"
+                                    status.usesDefaultRingingDuration -> "音乐 ${status.durationSeconds} 秒"
                                     status.durationSeconds > 0 -> "${status.durationSeconds} 秒"
                                     status.stage == CallStage.DISCONNECTING || status.stage == CallStage.DISCONNECTED -> "立即完成"
                                     else -> "不限时"
                                 }
                                 Text("${if (remoteHangup) status.name else status.stage.title} · $durationLabel", color = Color(0xFF707782))
                                 if (status.stage == CallStage.WAITING) {
-                                    Text("无人接听和忙线默认按号码音频模式响铃", color = Color(0xFF707782), fontSize = 12.sp)
+                                    Text(status.ringingSummary(), color = Color(0xFF707782), fontSize = 12.sp)
                                 }
                                 status.waitBeforePromptSeconds?.let { seconds ->
                                     Text("前置等待 · $seconds 秒", color = Color(0xFF707782), fontSize = 12.sp)
@@ -417,6 +419,10 @@ private fun StatusEditorDialog(
                         singleLine = true,
                         enabled = !busy,
                     )
+                    if (initial.stage == CallStage.WAITING) {
+                        Text("${editedRule.ringingSummary()}。修改通用时长也会影响音乐，设置首页单独填写的时长优先。",
+                            color = Color(0xFF707782), fontSize = 12.sp)
+                    }
                 }
                 if (initial.stage == CallStage.OUTCOME) item {
                     Row(

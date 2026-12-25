@@ -11,12 +11,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -33,7 +36,6 @@ import com.lastcoffee.top.oppo_call_compose.model.CallAudioMode
 import com.lastcoffee.top.oppo_call_compose.model.CallButtonId
 import com.lastcoffee.top.oppo_call_compose.model.CallFlowConfiguration
 import com.lastcoffee.top.oppo_call_compose.model.CallMediaEntry
-import com.lastcoffee.top.oppo_call_compose.model.CallScreenVariant
 import com.lastcoffee.top.oppo_call_compose.model.CallStage
 import com.lastcoffee.top.oppo_call_compose.model.CallStatusRule
 import com.lastcoffee.top.oppo_call_compose.model.CallVisualStyle
@@ -51,7 +53,7 @@ class InCallButtonTransitionTest {
     @get:Rule val compose = createComposeRule()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    @Test fun preparingAndDialingShareTheFirstWallpaperFrame() {
+    @Test fun preparingAndDialingShareTheFirstWallpaperFrameAndAllNineButtons() {
         val ready = mutableStateOf(false)
         val dialing = CallStatusRule("dial", "正在拨号", CallStage.DIALING)
         val color = Color(0xFFAC56CD)
@@ -60,32 +62,88 @@ class InCallButtonTransitionTest {
             compose.setContent {
                 OPPO_Call_ComposeTheme {
                     val backdrop = rememberInCallBackdrop(color)
-                    if (!ready.value) {
-                        PreparingCallScreen(
-                            backdrop, "13700000008", null, null, CallScreenVariant.WITHOUT_AVATAR,
-                            dialing, simSlot = null, onCancel = {},
-                        )
-                    } else {
+                    CompositionLocalProvider(LocalInspectionMode provides true) {
                         InCallScreen(
-                            number = "13700000008", mode = CallAudioMode.DEFAULT_TONE,
+                            number = "13700000008",
+                            mode = if (ready.value) CallAudioMode.RINGBACK else CallAudioMode.DEFAULT_TONE,
                             initialStatusId = dialing.id, configuration = CallFlowConfiguration(statuses = listOf(dialing)),
-                            mediaEntries = emptyList(), backdrop = backdrop, onCallFinished = {},
+                            mediaEntries = emptyList(), backdrop = backdrop,
+                            onCancelPreparation = if (ready.value) null else ({}),
+                            onCallFinished = {},
                         )
                     }
                 }
             }
             fun checkCover() {
-                compose.mainClock.advanceTimeBy(32)
-                // Capture our window before any system activity transition is composited.
+                // Sample the side margin, clear of the header and buttons even on short screens.
                 val pixels = compose.onRoot().captureToImage().toPixelMap()
-                val pixel = pixels[pixels.width / 24, pixels.height / 3]
+                val pixel = pixels[pixels.width / 100, pixels.height / 2]
                 assertEquals("Wallpaper color under the 22% scrim", color.red * 0.78f, pixel.red, 0.03f)
                 assertEquals("No dark placeholder", color.blue * 0.78f, pixel.blue, 0.03f)
             }
+            compose.mainClock.advanceTimeByFrame()
             checkCover()
+            val firstFrame = buttonLayout()
+            val speaker = compose.onNodeWithContentDescription("扬声器")
+            speaker.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            compose.mainClock.advanceTimeByFrame()
+            speaker.assertIsSelected()
             compose.runOnIdle { ready.value = true }
+            compose.mainClock.advanceTimeByFrame()
             checkCover()
-            compose.onNodeWithContentDescription("保持").assertExists()
+            assertEquals(firstFrame, buttonLayout())
+            speaker.assertIsSelected()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun hangupDuringPreparationCancelsWithoutSavingACall() {
+        var cancellations = 0
+        var finished = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                InCallScreen(
+                    number = "13700000008", mode = CallAudioMode.DEFAULT_TONE,
+                    initialStatusId = "dialing", configuration = CallFlowConfiguration(),
+                    mediaEntries = emptyList(),
+                    onCancelPreparation = { cancellations++ },
+                    onCallFinished = { finished++ },
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("挂断").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(1, cancellations)
+            assertEquals(0, finished)
+        }
+    }
+
+    @Test fun speakerLosesWhiteFillOnTheFirstFrameAfterSwitchingOff() {
+        val dialing = CallStatusRule("dial", "正在拨号", CallStage.DIALING)
+        compose.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                InCallScreen(
+                    number = "13700000008", mode = CallAudioMode.DEFAULT_TONE,
+                    initialStatusId = dialing.id, configuration = CallFlowConfiguration(statuses = listOf(dialing)),
+                    mediaEntries = emptyList(), backdrop = Modifier.background(Color.Black), onCallFinished = {},
+                )
+            }
+        }
+        val speaker = compose.onNodeWithContentDescription("扬声器")
+        fun fillLuminance(): Float {
+            val pixels = speaker.captureToImage().toPixelMap()
+            // Sample above the 36 dp icon, inside the circular button.
+            return pixels[pixels.width / 2, pixels.width / 8].luminance()
+        }
+        speaker.performClick().assertIsSelected()
+        assertEquals(1f, fillLuminance(), 0.05f)
+        compose.mainClock.autoAdvance = false
+        try {
+            speaker.performSemanticsAction(SemanticsActions.OnClick)
+            compose.mainClock.advanceTimeByFrame()
+            speaker.assertIsNotSelected()
+            assertTrue("Unselected speaker still has a white fill", fillLuminance() < 0.2f)
         } finally {
             compose.mainClock.autoAdvance = true
         }
@@ -111,7 +169,59 @@ class InCallButtonTransitionTest {
         }
     }
 
-    @Test fun selectedButtonsStayWhiteWhileHoldLightsUpAfterPickup() {
+    private fun buttonLayout() = CallButtonId.entries.associateWith { button ->
+        val node = compose.onNodeWithContentDescription(button.title)
+            .assertIsDisplayed().fetchSemanticsNode()
+        node.id to node.boundsInRoot
+    }
+
+    @Test fun entireGridStaysStillFromTheFirstConnectedFrameWithoutVideo() {
+        val talk = CallStatusRule("talk", "通话中", CallStage.ACTIVE)
+        val wait = CallStatusRule("wait", "等待接听", CallStage.WAITING)
+        val config = CallFlowConfiguration(statuses = listOf(
+            wait.copy(buttons = wait.buttons.map {
+                if (it.id == CallButtonId.KEYPAD) it.copy(targetStatusId = talk.id) else it
+            }),
+            talk,
+        ))
+        compose.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true) {
+                OPPO_Call_ComposeTheme {
+                    InCallScreen(
+                        number = "10086", mode = CallAudioMode.DEFAULT_TONE,
+                        initialStatusId = wait.id, configuration = config, mediaEntries = emptyList(),
+                        backdrop = Modifier.background(Color(0xFF78218A)), onCallFinished = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("扬声器").performClick().assertIsSelected()
+        val layout = buttonLayout()
+        val top = layout.values.minOf { it.second.top }.toInt()
+        val bottom = layout.values.maxOf { it.second.bottom }.toInt()
+        fun captureGrid(): Bitmap {
+            val screen = compose.onRoot().captureToImage().asAndroidBitmap()
+            return Bitmap.createBitmap(screen, 0, top, screen.width, bottom - top)
+        }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithContentDescription("拨号盘").performSemanticsAction(SemanticsActions.OnClick)
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithContentDescription("保持").assertIsEnabled()
+            compose.onNodeWithContentDescription("扬声器").assertIsSelected()
+            assertEquals(layout, buttonLayout())
+            val first = captureGrid()
+            for (elapsed in listOf(64L, 200L, 300L, 600L)) {
+                compose.mainClock.advanceTimeBy(elapsed)
+                assertEquals(layout, buttonLayout())
+                assertTrue("The grid changed after pickup", first.sameAs(captureGrid()))
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun ringbackExitKeepsAllControlsInPlaceAndFullyLitAtPickup() {
         val clip = File.createTempFile("pickup-", ".mp4", instrumentation.targetContext.cacheDir)
         try {
             instrumentation.context.assets.open("ringback-loop.mp4").use { input ->
@@ -152,16 +262,19 @@ class InCallButtonTransitionTest {
             compose.onNodeWithContentDescription("扬声器").performClick().assertIsSelected()
             compose.onNodeWithContentDescription("录音").performClick().assertIsSelected()
             assertEquals(0.2f, checkButtons("ringback"), 0.05f)
+            val layout = buttonLayout()
 
             compose.mainClock.autoAdvance = false
             compose.onNodeWithContentDescription("拨号盘").performSemanticsAction(SemanticsActions.OnClick)
             compose.mainClock.advanceTimeByFrame()
             compose.onNodeWithContentDescription("保持").assertIsEnabled()
-            assertEquals(0.2f, checkButtons("first connected frame"), 0.05f)
+            assertEquals(layout, buttonLayout())
+            assertEquals(1f, checkButtons("first connected frame"), 0.03f)
             compose.mainClock.advanceTimeBy(260)
-            val midway = checkButtons("midway")
-            assertTrue("Expected partial hold opacity, got $midway", midway in 0.3f..0.9f)
+            assertEquals(layout, buttonLayout())
+            assertEquals(1f, checkButtons("during video exit"), 0.03f)
             compose.mainClock.advanceTimeBy(350)
+            assertEquals(layout, buttonLayout())
             assertEquals(1f, checkButtons("connected"), 0.03f)
         } finally {
             compose.mainClock.autoAdvance = true

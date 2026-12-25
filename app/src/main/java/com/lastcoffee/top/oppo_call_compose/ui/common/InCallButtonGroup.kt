@@ -38,11 +38,11 @@ internal val LocalInCallLight = staticCompositionLocalOf<InCallLight?> { null }
 
 @Composable
 internal fun InCallButtonGroup(
-    overVideo: Boolean,
     modifier: Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val light = if (overVideo && Build.VERSION.SDK_INT >= 33) remember { InCallLight() } else null
+    // Keep one layer across pickup. Only a press over video activates the light.
+    val light = if (Build.VERSION.SDK_INT >= 33) remember { InCallLight() } else null
     val layer = if (Build.VERSION.SDK_INT >= 33 && light != null) buttonLightLayer(light) else Modifier
     CompositionLocalProvider(LocalInCallLight provides light) {
         Column(modifier = layer.then(modifier), content = content)
@@ -71,7 +71,7 @@ internal fun Modifier.trackButtonPress(light: InCallLight?, pressed: Boolean, co
 @RequiresApi(33)
 @Composable
 private fun buttonLightLayer(light: InCallLight): Modifier {
-    val shader = remember { RuntimeShader(OUTER_LIGHT) }
+    val shader by remember { lazy { RuntimeShader(OUTER_LIGHT) } }
     val interpolator = remember { AccelerateDecelerateInterpolator() }
     val intensity by animateFloatAsState(
         targetValue = if (light.owner != null) 0.3f else 0f,

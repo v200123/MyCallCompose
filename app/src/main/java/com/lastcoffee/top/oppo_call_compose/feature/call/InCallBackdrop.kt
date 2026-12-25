@@ -46,7 +46,7 @@ internal fun rememberDialingColor(context: Context = LocalContext.current) = pro
     }
 }
 
-/** One wallpaper reveal for the entire dial attempt, including the preparation screen. */
+/** One wallpaper reveal for the entire dial attempt, including media preparation. */
 @Composable
 internal fun rememberInCallBackdrop(dialingColor: Color): Modifier {
     val window = LocalActivity.current?.window ?: return Modifier

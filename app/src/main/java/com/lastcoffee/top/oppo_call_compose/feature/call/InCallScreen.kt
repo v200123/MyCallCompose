@@ -12,10 +12,6 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.EaseInOutSine
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -106,7 +102,6 @@ import com.lastcoffee.top.oppo_call_compose.data.PhoneExtras
 import com.lastcoffee.top.oppo_call_compose.data.CallPromptType
 import com.lastcoffee.top.oppo_call_compose.data.BadgeRule
 import com.lastcoffee.top.oppo_call_compose.data.normalizePhoneNumber
-import com.lastcoffee.top.oppo_call_compose.ui.common.CALL_BUTTON_REVEAL_MS
 import com.lastcoffee.top.oppo_call_compose.ui.common.InCallButtonGroup
 import com.lastcoffee.top.oppo_call_compose.ui.common.InCallButtonSurface
 import com.lastcoffee.top.oppo_call_compose.ui.common.inCallPreviewBackdrop
@@ -151,8 +146,10 @@ internal fun InCallScreen(
     badgeRule: BadgeRule? = null,
     backdrop: Modifier = Modifier.inCallPreviewBackdrop(),
     onRingbackStarted: (String) -> Unit = {},
+    onCancelPreparation: (() -> Unit)? = null,
     onCallFinished: suspend (ManualCall) -> Unit,
 ) {
+    val preparing = onCancelPreparation != null
     val promptType = extras.promptFor(number)
         ?: CallPromptType.entries.firstOrNull { it.legacyStatusId == extras.statusFor(number) }
     val requestedPromptId = promptType?.let { extras.promptRuleFor(it) } ?: extras.statusFor(number)
@@ -174,9 +171,9 @@ internal fun InCallScreen(
         } else available.firstOrNull { it.mode == mode }
         configured ?: bound ?: fromPool ?: available.firstOrNull(::isAvailableDefaultTone)
     }
-    val waitingMediaMode = waitingMedia?.mode
-    val ringingPlan = promptType?.let { promptRinging(it, waitingMediaMode ?: CallAudioMode.DEFAULT_TONE) }
-    val executor = remember(number, configuration, initialStatusId, promptRuleId, ringingPlan, waitingMediaMode) {
+    val waitingMediaMode = waitingMedia?.mode ?: CallAudioMode.DEFAULT_TONE
+    val ringingPlan = promptType?.let { promptRinging(it, waitingMediaMode) }
+    val executor = remember(number, configuration, initialStatusId, promptRuleId, ringingPlan, waitingMediaMode, preparing) {
         CallRuleExecutor(
             configuration, initialStatusId, SystemClock.elapsedRealtime(), promptRuleId,
             promptRinging = ringingPlan, waitingMediaMode = waitingMediaMode,
@@ -277,7 +274,7 @@ internal fun InCallScreen(
         val rule = activeRule.buttons.firstOrNull { it.id == id }
             ?: defaultButtons(activeRule.stage).first { it.id == id }
         if (!rule.enabled) return
-        val targetId = rule.targetStatusId
+        val targetId = rule.targetStatusId.takeUnless { preparing }
         if (id == CallButtonId.SPEAKER) defaultAction()
         if (targetId != null) transitionToStatus(targetId) else if (id != CallButtonId.SPEAKER) defaultAction()
     }
@@ -287,10 +284,12 @@ internal fun InCallScreen(
     }
 
     fun requestHangup(expectedRevision: Long = stepRevision) {
+        if (onCancelPreparation != null) return onCancelPreparation()
         if (executor.hangup(SystemClock.elapsedRealtime(), expectedRevision)) refreshExecution()
     }
 
     fun requestRemoteHangup() {
+        if (onCancelPreparation != null) return onCancelPreparation()
         if (!executor.hangup(SystemClock.elapsedRealtime(), stepRevision, fromRemote = true)) return
         refreshExecution()
         if (!isPreview) runCatching {
@@ -329,12 +328,16 @@ internal fun InCallScreen(
         onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
     }
 
-    DisposableEffect(audioRoute, isResumed, callState == CallSessionState.DISCONNECTED) {
-        if (audioRoute != null && isResumed && callState != CallSessionState.DISCONNECTED) {
+    val disconnected = callState == CallSessionState.DISCONNECTED
+    var routeReady by remember(audioRoute, isResumed, disconnected) {
+        mutableStateOf(audioRoute == null || disconnected)
+    }
+    DisposableEffect(audioRoute, isResumed, disconnected) {
+        if (audioRoute != null && isResumed && !disconnected) {
             val activity = context as? Activity
             val previousVolumeStream = activity?.volumeControlStream
             activity?.volumeControlStream = AudioManager.STREAM_VOICE_CALL
-            audioRoute.start(speakerOn) { speakerOn = it }
+            audioRoute.start(speakerOn, onReady = { routeReady = true }) { speakerOn = it }
             onDispose {
                 audioRoute.stop()
                 if (previousVolumeStream != null) activity?.volumeControlStream = previousVolumeStream
@@ -342,10 +345,10 @@ internal fun InCallScreen(
         } else onDispose { }
     }
 
-    val playStep = isResumed && executionStep.voicemailConnectAtMillis == null
-    DisposableEffect(stepRevision, callOutcome, currentMedia?.filePath, promptRuleActive, isResumed) {
+    val playStep = !preparing && isResumed && routeReady && executionStep.voicemailConnectAtMillis == null
+    DisposableEffect(stepRevision, callOutcome, currentMedia?.filePath, promptRuleActive, playStep) {
         val outcome = callOutcome
-        if (callState == CallSessionState.PLAYING_OUTCOME && outcome != null && currentMedia == null && isResumed && !activeRule.playSoundOnce && !promptRuleActive) {
+        if (callState == CallSessionState.PLAYING_OUTCOME && outcome != null && currentMedia == null && playStep && !activeRule.playSoundOnce && !promptRuleActive) {
             val player = CallOutcomePlayer(
                 context = context,
                 outcome = outcome,
@@ -395,6 +398,7 @@ internal fun InCallScreen(
 
     // Changing the requested prompt can update the deadline without restarting the current media.
     LaunchedEffect(executor, executionStep) {
+        if (preparing) return@LaunchedEffect
         val revision = stepRevision
         while (executor.isCurrent(revision)) {
             val remaining = executor.remainingMillis(SystemClock.elapsedRealtime()) ?: return@LaunchedEffect
@@ -496,8 +500,8 @@ internal fun InCallScreen(
     val isOutgoing = callState == CallSessionState.DIALING || callState == CallSessionState.WAITING_FOR_ANSWER
     val canHangUp = callState != CallSessionState.DISCONNECTING && callState != CallSessionState.DISCONNECTED
     val showEndedCall = !canHangUp
-    LaunchedEffect(stepRevision, statusDisplay.showsTimer, showEndedCall) {
-        if (!statusDisplay.showsTimer || showEndedCall) return@LaunchedEffect
+    LaunchedEffect(executor, stepRevision, statusDisplay.showsTimer, showEndedCall) {
+        if (preparing || !statusDisplay.showsTimer || showEndedCall) return@LaunchedEffect
         while (true) {
             displayedStatusSeconds = sessionTiming.statusDisplaySeconds(SystemClock.elapsedRealtime())
             delay(250)
@@ -522,7 +526,7 @@ internal fun InCallScreen(
     val compactHeight = screenHeight < 600 || (overVideo && screenHeight < 700)
     fun ruleFor(id: CallButtonId) = activeRule.buttons.firstOrNull { it.id == id }
         ?: defaultButtons(activeRule.stage).first { it.id == id }
-    val canSelectNoAnswer = isOutgoing && connectedAt == null && noAnswerRuleId != null &&
+    val canSelectNoAnswer = !preparing && isOutgoing && connectedAt == null && noAnswerRuleId != null &&
         promptType != noAnswerType && !manualNoAnswer
     var showPromptMenu by remember(executor, canSelectNoAnswer) { mutableStateOf(false) }
     val navigationPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -618,7 +622,7 @@ internal fun InCallScreen(
                     listOf(CallButtonId.MUTE, CallButtonId.VIDEO_CALL, CallButtonId.AI_CALL_ASSISTANT),
                     listOf(CallButtonId.SPEAKER, CallButtonId.HANGUP, CallButtonId.KEYPAD),
                 )
-                InCallButtonGroup(overVideo, Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                InCallButtonGroup(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                     buttonRows.forEachIndexed { rowIndex, ids ->
                         Row(modifier = Modifier.fillMaxWidth()) {
                             ids.forEach { id ->
@@ -673,7 +677,7 @@ internal fun InCallScreen(
                                                         CallButtonId.MUTE -> muted = !muted
                                                         CallButtonId.SPEAKER -> {
                                                             if (isPreview) speakerOn = !speakerOn
-                                                            else if (audioRoute?.setSpeakerEnabled(!speakerOn) != true) {
+                                                            else audioRoute?.setSpeakerEnabled(!speakerOn) {
                                                                 Toast.makeText(context, "音频输出切换失败", Toast.LENGTH_SHORT).show()
                                                             }
                                                         }
@@ -704,42 +708,6 @@ internal fun InCallScreen(
             )
         }
       }
-    }
-}
-
-/** Show the caller and a working cancel button without waiting for rule or media setup. */
-@Composable
-internal fun PreparingCallScreen(
-    backdrop: Modifier,
-    number: String,
-    contact: ContactMatch?,
-    location: String?,
-    screenVariant: CallScreenVariant,
-    dialingRule: CallStatusRule,
-    simSlot: Int?,
-    onCancel: () -> Unit,
-) {
-    BackHandler(onBack = onCancel)
-    Box(Modifier.fillMaxSize().then(backdrop)) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(WindowInsets.statusBars.asPaddingValues())
-                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 84.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            CallHeader(
-                number = number,
-                contact = contact,
-                location = location ?: contact?.location ?: "未知归属地",
-                screenVariant = screenVariant,
-                activeRule = dialingRule,
-                compactHeight = LocalConfiguration.current.screenHeightDp < 600,
-            ) {
-                val display = dialingRule.statusDisplay(hasConnected = false)
-                CallStatusLine(display.text, 0.takeIf { display.showsTimer }, simSlot = simSlot)
-            }
-            val hangup = dialingRule.buttons.first { it.id == CallButtonId.HANGUP }
-            InCallHangup(hangup, enabled = hangup.enabled, overVideo = false, onClick = onCancel)
-        }
     }
 }
 
@@ -940,15 +908,12 @@ private fun InCallAction(
     val activeToggle = selected && (id == CallButtonId.SPEAKER || id == CallButtonId.RECORD)
     val dimGroup = overVideo && !enabled && !activeToggle && (id == CallButtonId.SPEAKER || id == CallButtonId.KEYPAD)
     val isAssistant = id == CallButtonId.AI_CALL_ASSISTANT
-    val iconAlpha by animateFloatAsState(
-        targetValue = when {
-            enabled || dimGroup || activeToggle -> 1f
-            overVideo -> 0.2f
-            else -> 0.3f
-        },
-        animationSpec = tween(if (enabled) CALL_BUTTON_REVEAL_MS else 150, easing = EaseInOutSine),
-        label = "call action icon",
-    )
+    // Apply the enabled state on the first connected frame, independent of the video fade.
+    val iconAlpha = when {
+        enabled || dimGroup || activeToggle -> 1f
+        overVideo -> 0.2f
+        else -> 0.3f
+    }
     val iconColor = if (activeToggle) Color.Black
         else visualStyle.textColor(if (selected && enabled) Color.Black else Color.White)
     Column(modifier = Modifier.width(88.dp).offset(visualStyle.offsetXdp.dp, visualStyle.offsetYdp.dp)
@@ -964,7 +929,7 @@ private fun InCallAction(
         ) {
             Image(
                 icon, contentDescription = accessibilityLabel, modifier = Modifier.size(if (isAssistant) 66.dp else 36.dp),
-                alpha = if (activeToggle) 1f else iconAlpha,
+                alpha = iconAlpha,
                 colorFilter = if (isAssistant) null else ColorFilter.tint(iconColor),
             )
         }
@@ -974,15 +939,10 @@ private fun InCallAction(
 
 @Composable
 private fun InCallButtonLabel(label: String, visualStyle: CallVisualStyle, dimLabel: Boolean) {
-    val labelColor by animateColorAsState(
-        targetValue = visualStyle.textColor(if (dimLabel) Color(0x4DFFFFFF) else Color.White),
-        animationSpec = tween(if (dimLabel) 150 else CALL_BUTTON_REVEAL_MS, easing = EaseInOutSine),
-        label = "call action label",
-    )
     Text(
         label,
         modifier = Modifier.padding(top = 6.dp),
-        color = labelColor,
+        color = visualStyle.textColor(if (dimLabel) Color(0x4DFFFFFF) else Color.White),
         fontSize = visualStyle.fontSizeSp?.sp ?: 12.sp,
         fontWeight = FontWeight.Medium,
         textAlign = TextAlign.Center,
@@ -1001,7 +961,7 @@ private fun InCallDtmfPad(
 ) {
     val playTone = rememberDialpadTone(toneEnabled, inCall = true)
     val keys = listOf("1" to "", "2" to "ABC", "3" to "DEF", "4" to "GHI", "5" to "JKL", "6" to "MNO", "7" to "PQRS", "8" to "TUV", "9" to "WXYZ", "*" to "", "0" to "+", "#" to "")
-    InCallButtonGroup(overVideo, Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+    InCallButtonGroup(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
         Text(digits, color = Color.White, fontSize = 40.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp), textAlign = TextAlign.Center)
         Spacer(Modifier.height(19.dp))

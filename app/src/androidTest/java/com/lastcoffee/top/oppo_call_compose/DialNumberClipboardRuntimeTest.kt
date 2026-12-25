@@ -3,6 +3,7 @@ package com.lastcoffee.top.oppo_call_compose
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -10,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -39,7 +41,10 @@ class DialNumberClipboardRuntimeTest {
         inCall: Boolean = false,
         onStartCall: (String, Int) -> Unit = { _, _ -> fail("Pasting must leave dialing to the user") },
     ) {
-        val dialClipboard = remember { DialClipboardState() }
+        val context = LocalContext.current
+        val dialClipboard = remember(context) {
+            DialClipboardState(context.getSharedPreferences("test_dial_clipboard", Context.MODE_PRIVATE))
+        }
         if (inCall) return
         OPPO_Call_ComposeTheme(darkTheme = false, dynamicColor = false) {
             PhoneHomeScreen(
@@ -63,9 +68,10 @@ class DialNumberClipboardRuntimeTest {
     @Test
     fun dialedCopyStaysHiddenAfterCallUntilCopiedAgain() {
         var inCall by mutableStateOf(false)
+        var appOpen by mutableStateOf(true)
         var dialed: String? = null
         compose.setContent {
-            DialPage(inCall = inCall) { number, _ -> dialed = number }
+            if (appOpen) DialPage(inCall = inCall) { number, _ -> dialed = number }
         }
         compose.waitUntil(10_000) { compose.activity.hasWindowFocus() }
         val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)!!
@@ -85,6 +91,13 @@ class DialNumberClipboardRuntimeTest {
             compose.runOnIdle { inCall = true }
             compose.onNodeWithContentDescription("拨打").assertDoesNotExist()
             compose.runOnIdle { inCall = false }
+            compose.onNodeWithContentDescription("拨打").assertIsDisplayed()
+            compose.onNodeWithText("点击粘贴").assertDoesNotExist()
+
+            // Remove the entire composition including the state held above the call screen.
+            compose.runOnIdle { appOpen = false }
+            compose.onNodeWithContentDescription("拨打").assertDoesNotExist()
+            compose.runOnIdle { appOpen = true }
             compose.onNodeWithContentDescription("拨打").assertIsDisplayed()
             compose.onNodeWithText("点击粘贴").assertDoesNotExist()
             assertEquals("100-86", compose.runOnIdle { clipboard.primaryClip?.getItemAt(0)?.text?.toString() })

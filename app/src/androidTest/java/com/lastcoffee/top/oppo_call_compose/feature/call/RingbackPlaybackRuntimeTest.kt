@@ -46,7 +46,22 @@ class RingbackPlaybackRuntimeTest {
         })
     }
 
-    @Test fun configuredRingbackPlaysTwicePastTheDefaultWaitingDeadline() = withRingback { scenario, media ->
+    @Test fun durationOverridesOnePlayAndKeepsShortVideoLoopingUntilPickup() = withRingback { scenario, media ->
+        val defaults = CallFlowConfiguration()
+        val configuration = defaults.copy(statuses = defaults.statuses.map { status ->
+            if (status.stage == CallStage.WAITING) status.copy(audioPlayCount = 1, ringbackSeconds = 10, toneSeconds = 2)
+            else status
+        })
+        scenario.showCall(media, configuration, "waiting")
+        assertTrue("Video starts", scenario.awaitVideo(3_000) { it?.isPlaying == true && it.frameReady })
+        val started = SystemClock.elapsedRealtime()
+        assertTrue("Playback continues beyond 8 seconds", scenario.awaitVideo(9_500) {
+            SystemClock.elapsedRealtime() - started >= 8_100 && it?.isPlaying == true
+        })
+        assertTrue("Pickup removes the video at the configured deadline", scenario.awaitVideo(3_000) { it == null })
+    }
+
+    @Test fun configuredRingbackPlaysTwiceBeforePickup() = withRingback { scenario, media ->
         val defaults = CallFlowConfiguration()
         val configuration = defaults.copy(statuses = defaults.statuses.map { status ->
             if (status.stage == CallStage.WAITING) status.copy(audioPlayCount = 2) else status

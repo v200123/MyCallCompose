@@ -139,7 +139,7 @@ internal fun PhoneHomeScreen(
     dialpadToneEnabled: Boolean = false,
     dualSimDisplayEnabled: Boolean = false,
     isActive: Boolean = true,
-    dialClipboard: DialClipboardState = remember { DialClipboardState() },
+    dialClipboard: DialClipboardState = rememberDialClipboardState(),
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(PhoneTab.CALLS) }
     var dialPadVisible by rememberSaveable { mutableStateOf(true) }
@@ -260,7 +260,7 @@ private fun CallsScreen(
     // Dismissing or pasting hides the suggestion for the current visit to the dialpad.
     var handledClipboardNumber by remember(checkClipboard, clipboard) { mutableStateOf<ClipboardDialNumber?>(null) }
     val pasteSuggestion: (@Composable () -> Unit)? = if (
-        clipboardNumber != null && clipboardNumber != handledClipboardNumber && clipboardNumber != dialClipboard.dialedClip
+        clipboardNumber != null && clipboardNumber != handledClipboardNumber && !dialClipboard.wasDialed(clipboardNumber)
     ) {
         {
             DialNumberPasteSuggestion(

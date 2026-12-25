@@ -147,6 +147,17 @@ class ManualCallStore internal constructor(context: Context, private val databas
         dao.saveCallConfiguration(CallRuleConfigEntity(content = encodeConfiguration(configuration)))
     }
 
+    suspend fun setRingingDurations(ringbackSeconds: Int?, toneSeconds: Int?) = configurationMutex.withLock {
+        require(ringbackSeconds == null || ringbackSeconds in 1..MAX_STATUS_DURATION_SECONDS)
+        require(toneSeconds == null || toneSeconds in 1..MAX_STATUS_DURATION_SECONDS)
+        val current = dao.getCallConfiguration()?.content?.let(::decodeConfiguration) ?: CallFlowConfiguration()
+        val updated = current.copy(statuses = current.statuses.map { rule ->
+            if (rule.id == "waiting") rule.copy(ringbackSeconds = ringbackSeconds, toneSeconds = toneSeconds)
+            else rule
+        })
+        dao.saveCallConfiguration(CallRuleConfigEntity(content = encodeConfiguration(updated)))
+    }
+
     suspend fun prepareCall(
         number: String,
         variant: CallScreenVariant = CallScreenVariant.forNumber(number),
@@ -435,6 +446,8 @@ private fun encodeStatuses(statuses: List<CallStatusRule>): JSONArray = JSONArra
             put("soundMuted", status.soundMuted)
             put("audioPlayCount", status.audioPlayCount)
             if (status.id == "waiting") put("useDefaultPromptWait", status.useDefaultPromptWait)
+            status.ringbackSeconds?.let { put("ringbackSeconds", it) }
+            status.toneSeconds?.let { put("toneSeconds", it) }
             status.waitBeforePromptSeconds?.let { put("waitBeforePromptSeconds", it) }
             put("callerNameStyle", status.callerNameStyle.toJson())
             put("callerNumberStyle", status.callerNumberStyle.toJson())
@@ -510,6 +523,8 @@ private fun decodeStatuses(statusesJson: JSONArray, legacy: Boolean): List<CallS
                 waitBeforePromptSeconds = item.optInt("waitBeforePromptSeconds").takeIf {
                     stage.isPrompt && it in 1..MAX_STATUS_DURATION_SECONDS
                 },
+                ringbackSeconds = item.optInt("ringbackSeconds").takeIf { id == "waiting" && it in 1..MAX_STATUS_DURATION_SECONDS },
+                toneSeconds = item.optInt("toneSeconds").takeIf { id == "waiting" && it in 1..MAX_STATUS_DURATION_SECONDS },
                 callerNameStyle = item.optJSONObject("callerNameStyle")?.toVisualStyle() ?: CallVisualStyle(),
                 callerNumberStyle = item.optJSONObject("callerNumberStyle")?.toVisualStyle() ?: CallVisualStyle(),
                 locationTextStyle = item.optJSONObject("locationTextStyle")?.toVisualStyle() ?: CallVisualStyle(),

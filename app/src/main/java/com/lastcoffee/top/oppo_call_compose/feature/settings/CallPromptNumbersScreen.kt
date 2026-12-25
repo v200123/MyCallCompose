@@ -62,8 +62,8 @@ fun CallPromptNumbersScreen(
         val playbackHint = if (waitSeconds != null) {
             "拨号后在等待接听阶段停留 $waitSeconds 秒，再进入所选提示规则。"
         } else when (type) {
-            CallPromptType.NO_ANSWER -> "彩铃默认播完一遍，可在等待接听规则中设置播放次数。音乐播完一遍，普通铃声响 15 声，随后播放无人接听提示。"
-            CallPromptType.BUSY -> "彩铃默认播 4 秒，可在等待接听规则中设置播放次数。音乐播 4 秒，普通铃声响 4 声，随后播放忙线提示。"
+            CallPromptType.NO_ANSWER -> "默认彩铃或音乐播一遍，嘟嘟声响 15 声，再播放无人接听提示。设置首页可单独调整彩铃和嘟嘟声时长。"
+            CallPromptType.BUSY -> "默认彩铃或音乐播 4 秒，嘟嘟声响 4 声，再播放忙线提示。设置首页可单独调整彩铃和嘟嘟声时长。"
             CallPromptType.VOICEMAIL -> voicemailPlaybackHint
             else -> "拨号后直接播放对应提示音。"
         }
